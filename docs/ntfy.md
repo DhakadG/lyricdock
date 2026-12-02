@@ -1,87 +1,98 @@
-# Self-hosted ntfy (ntfy.losthusky.qzz.io)
+# LyricDock's relay (ntfy.losthusky.qzz.io)
 
-The official open-source [ntfy](https://ntfy.sh) server (`docker.io/binwiederhier/ntfy`), unmodified, running in a
-**Cloudflare Container** behind a small Worker. It's a general notification / pub-sub service on your own domain:
+A small **ntfy-compatible** relay on Cloudflare Durable Objects: the part of [ntfy](https://ntfy.sh) that LyricDock
+uses, on our own domain. Clients talk to it exactly as they talked to ntfy:
 
-- any app can use it (curl, scripts, the ntfy Android / iOS apps, the web app at https://ntfy.losthusky.qzz.io);
-- LyricDock uses it for pairing signals: WebRTC offer/answer between Spotify and the screens, always AES-GCM encrypted.
+- LyricDock uses it for pairing signals: WebRTC offer/answer between Spotify and the screens, always AES-GCM
+  encrypted, and for the update ping;
+- scripts can publish and subscribe with `curl` (owner token for anything that isn't a LyricDock topic).
 
-**Why:** ntfy.sh's free tier has a **daily message quota per IP**. A home with Spotify, a few docks and a browser
-display hit it ("limit reached: daily message quota reached"), so pairing codes were accepted but nothing connected.
+**Why ntfy-compatible:** ntfy.sh's free tier has a **daily message quota per IP**. A home with Spotify, a few docks
+and a browser display hit it ("limit reached: daily message quota reached"), so pairing codes were accepted but
+nothing connected. A self-hosted ntfy fixed that.
 
-## Files
+**Why not the real ntfy server any more:** from 2026-10-01 to 2026-12 the official ntfy server ran in a Cloudflare
+Container. Docks keep a subscription open, so it never slept and billed memory, disk and CPU around the clock -
+the account's only charge above the $5 Workers plan (about $1.20-1.85 a month before tax and rising). The relay does
+the same job on Durable Objects, inside the plan's included usage.
 
-| File                  | What                                                                                                                           |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `ntfy/wrangler.jsonc` | Worker `ntfy`, custom domain, the container (image `binwiederhier/ntfy:v2.28.0`, `lite` instance, one instance)                |
-| `ntfy/src/index.js`   | `Container` class (entrypoint `ntfy serve` + its settings as flags) + the Worker that forwards every request to the one server |
-| `ntfy/package.json`   | `@cloudflare/containers`                                                                                                       |
+## How it works
 
-Settings: flags to `ntfy serve` (the `entrypoint` in `src/index.js`). Not the Container's `envVars`: `NTFY_*` env
-vars set there never took effect (checked 2026-10-15: a freshly started server still had the default limits).
+| File                  | What                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------- |
+| `ntfy/wrangler.jsonc` | Worker `ntfy`, custom domain, Durable Object `Topic` (migration v2 deletes the old container class) |
+| `ntfy/src/index.js`   | the `Topic` Durable Object, the owner gate, and the Worker's routes                                 |
+| `ntfy/src/log.js`     | pure parts: routes, message records, the replay log, framing (`tests/ntfy-relay.test.mjs`)          |
 
-| Flag                                 | Value                           | Meaning                                                                                                                    |
-| ------------------------------------ | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `--base-url`                         | `https://ntfy.losthusky.qzz.io` |                                                                                                                            |
-| `--behind-proxy`                     |                                 | rate limits per real visitor (the Worker passes `X-Forwarded-For`)                                                         |
-| `--cache-duration`                   | `12h`                           | in memory: clients reconnecting with `?since=` get what they missed                                                        |
-| `--enable-signup` / `--enable-login` | `false`                         | open, anonymous topics (pick unguessable topic names)                                                                      |
-| `--visitor-request-limit-burst`      | `300`                           | requests a visitor IP may make at once (ntfy default 60)                                                                   |
-| `--visitor-request-limit-replenish`  | `200ms`                         | then one more per 200 ms = 5/s (default 5 s). Also sets the daily message cap: one day / 200 ms = 432,000 (default 17,280) |
-| `--visitor-subscription-limit`       | `150`                           | open subscriptions per visitor IP (default 30)                                                                             |
+- **One Durable Object per topic.** WebSocket subscribers are accepted with the Hibernation API, so a topic with
+  idle sockets is billed nothing; a publish wakes it, it sends to every socket, and it sleeps again.
+- **Keepalive:** Cloudflare (and carriers, home routers) close a WebSocket that carries nothing for a while, so while
+  a topic has sockets open an alarm sends `{"event":"keepalive"}` every 50 s (ntfy sent one every 45 s). The object
+  wakes for a moment and sleeps again; with no sockets left, the alarm stops.
+- **SSE / JSON / raw streams** are held by the Worker (Workers bill CPU, not wall time), which listens to the topic
+  over the same hibernatable WebSocket and passes its events, keepalives included, to the client.
+- **Replay (`?since=`):** the owner's publishes without `Cache: no` are kept 12 h (newest 50 per topic) in the topic's
+  storage - in practice only the update ping. Pairing signals are sent with `Cache: no`, and anonymous publishes are
+  never stored either, so nobody else can fill storage through the open pairing topics.
+  `since` takes nothing (only new), `all`, a unix time, or a message id. `?poll=1` returns what is kept and closes.
 
-### Rate limits (HTTP 429)
+| Endpoint                     | Does                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------- |
+| `POST` / `PUT /<topic>`      | publish (body up to 64 KB); answers ntfy's message JSON                |
+| `GET /<topic>/ws`            | WebSocket: an `open` event, then `{"event":"message",...}` per publish |
+| `GET /<topic>/sse`           | Server-Sent Events (`app.js`'s update ping)                            |
+| `GET /<topic>/json` / `/raw` | newline-delimited JSON / message text                                  |
+| `GET /v1/health`             | `{"healthy":true}`, no token needed                                    |
 
-ntfy limits per **visitor IP** (the Worker sets `X-Forwarded-For` to `CF-Connecting-IP`); the Worker itself has no
-limit. Every request counts against the bucket: a WebSocket/SSE subscribe, a publish, a poll. When it's empty ntfy
-answers `429 {"code":42901,"error":"limit reached: too many requests"}`, and a browser only logs
-`WebSocket connection to 'wss://ntfy.../ld…/ws' failed`.
+Not implemented, because LyricDock never used them: ntfy's web app, phone-app push (Firebase / UnifiedPush),
+attachments, users and ACLs, `/v1/stats`. There are no per-IP rate limits either: ntfy's limits were the problem
+(HTTP 429 for a home behind one IP, see below), and the Worker's request budget is the only cap now.
 
-With ntfy's defaults (60 burst, then 1 per 5 s) one home behind one IP ran dry (seen 2026-10-15: a screen stuck on
-"Reconnecting…", its topic sockets failing every 3 s, the update-ping SSE refused too):
+### Why rate limits were removed
 
-- Spotify dials every paired screen that isn't connected every 10 s: a subscribe + an offer post = 1 request per 5 s
-  per offline screen, the whole default budget on its own;
-- each screen keeps 2-3 topic sockets (pairing code, network lobby, account lobby) plus the update ping;
-- a screen retried a refused socket every 3 s for ever, so the bucket never refilled.
+ntfy limits per visitor IP. With its defaults (60 burst, then 1 per 5 s) one home behind one IP ran dry (seen
+2026-10-15: a screen stuck on "Reconnecting…", its topic sockets failing every 3 s, the update-ping SSE refused too):
+Spotify dials every paired screen that isn't connected every 10 s, and each screen keeps 2-3 topic sockets plus the
+update ping. `rtc.js` still backs off a refused handshake 3 s, 6 s, 12 s … 2 min with jitter
+(`tests/rtc-backoff.test.mjs`), which also covers a relay that is briefly down during a deploy.
 
-Fixes: the limits above (5/s sustained covers ~25 offline paired screens plus the screens' sockets), and `rtc.js`
-backs off a refused handshake 3 s, 6 s, 12 s … 2 min with jitter, back to 3 s once a socket opens
-(`tests/rtc-backoff.test.mjs`). The update ping already backed off (5 s doubling to 5 min, `app.js`).
-Check from a shell in that home: `curl -s "https://ntfy.losthusky.qzz.io/ld000000000000000000000000/json?poll=1"`
-returns nothing (200) when fine, the 42901 JSON when the bucket is empty.
+## Who may use what
+
+Unchanged from the ntfy days (`allowed()` in `ntfy/src/index.js`):
+
+- **Pairing / lobby topics** (`ld`, `ldn`, `lda` + 24 hex: hashes of a pairing code / network / account, see
+  `rtc.js`): open, because Spotify and the phone must reach them before anyone signs in. Unguessable, and every
+  message is sealed with a key from the pairing code, so the relay only carries noise.
+- **The update ping** (`lyricdock-update-ping-v1`): anyone may listen; only the owner may publish.
+- **Anything else:** owner token (secret `PUBLISH_TOKEN`): `Authorization: Bearer <token>`, or Basic auth with any
+  user name and the token as password.
 
 ## Use it
 
 ```
-curl -d "Backup finished" https://ntfy.losthusky.qzz.io/my-secret-topic     # publish
-curl -s https://ntfy.losthusky.qzz.io/my-secret-topic/json                  # stream
+curl -H "Authorization: Bearer $env:LYRICDOCK_PUBLISH_TOKEN" -d "Backup finished" https://ntfy.losthusky.qzz.io/my-topic
+curl -s -H "Authorization: Bearer $env:LYRICDOCK_PUBLISH_TOKEN" https://ntfy.losthusky.qzz.io/my-topic/json
 ```
-
-In the ntfy phone app: Settings → Default server → `https://ntfy.losthusky.qzz.io`, then subscribe to a topic.
 
 ## LyricDock
 
 - **Who uses it:** `rtc.js` (phone + web app) and `extension/dock-bridge.js` (Spotify) put it first in their relay
-  list (`LDR`), then the relay chosen in settings. Not ntfy.sh any more: a third party there could log topic names,
-  which are hashes of pairing codes.
-- **Listening:** displays subscribe on every relay in the list.
-- **Sending:** Spotify rotates its offers across them.
-- **Tested end to end:** a display (the web app) and Spotify's offer code (a test harness running `rtcOpen`'s
-  steps) paired through it on the first attempt. Offer → answer → WebRTC data channel → song shown.
+  list (`LDR`), then the relay chosen in settings. Not ntfy.sh: a third party there could log topic names, which are
+  hashes of pairing codes. `app.js` listens for the update ping over SSE; `scripts/ping-update.ps1` sends it.
+- **Listening:** displays subscribe on every relay in the list. **Sending:** Spotify rotates its offers across them.
 
 ## Operate
 
-| Task                          | Command (in `ntfy/`)                                                                                                                                                                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Deploy / update the image tag | `npm i && npx wrangler deploy`                                                                                                                                                                                                       |
-| Apply changed settings        | deploy, then restart the server (a deploy doesn't): `curl -X POST -H "Authorization: Bearer $env:LYRICDOCK_PUBLISH_TOKEN" https://ntfy.losthusky.qzz.io/v1/restart`. Check: `/v1/stats` (owner token) `messages` starts again from 0 |
-| Logs                          | `npx wrangler tail`                                                                                                                                                                                                                  |
-| Health                        | `curl https://ntfy.losthusky.qzz.io/v1/health` → `{"healthy":true}`                                                                                                                                                                  |
+| Task        | Command (in `ntfy/`)                                                |
+| ----------- | ------------------------------------------------------------------- |
+| Test        | `node --test ../tests/ntfy-relay.test.mjs`                          |
+| Run locally | `wrangler dev --var PUBLISH_TOKEN:<any>`                            |
+| Deploy      | `npx wrangler deploy`                                               |
+| Logs        | `npx wrangler tail`                                                 |
+| Health      | `curl https://ntfy.losthusky.qzz.io/v1/health` → `{"healthy":true}` |
 
-- **Cost:** the server sleeps after 2 h without requests (`sleepAfter`). Docks keep a subscription open, so in
-  practice it runs all the time. On the `lite` instance that is roughly a couple of dollars a month at Containers
-  pricing; check the Cloudflare dashboard → Containers.
-- **Restarts:** a container restart drops the in-memory cache and open connections, and clients reconnect on their
-  own. For persistent message history or users/ACLs, add `NTFY_CACHE_FILE` / `NTFY_AUTH_FILE` with persistent
-  storage (not set up).
+- **Cost:** Durable Object requests and brief wake-ups. The keepalive alarm is one request per 50 s per topic with
+  open sockets, about 52,000 a month each, so a home with a handful of screens (each listening on 2-3 topics, the
+  lobbies shared) stays well inside the Workers plan's included 1M requests and 400,000 GB-s a month. Past that,
+  requests are $0.15 a million.
+- **Deploys:** a deploy drops open WebSockets and streams; clients reconnect on their own. Kept messages survive.

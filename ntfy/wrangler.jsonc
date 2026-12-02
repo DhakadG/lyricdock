@@ -1,4 +1,4 @@
-// Self-hosted ntfy (official image) on Cloudflare Containers. Docs: docs/ntfy.md. Deploy: npm i && npx wrangler deploy
+// ntfy-compatible relay on Durable Objects (one per topic). Docs: docs/ntfy.md. Deploy: npx wrangler deploy
 {
   "$schema": "https://unpkg.com/wrangler/config-schema.json",
   "name": "ntfy",
@@ -6,17 +6,14 @@
   "compatibility_date": "2026-09-25",
   "workers_dev": false,
   "routes": [{ "pattern": "ntfy.losthusky.qzz.io", "custom_domain": true }],
-  "containers": [
-    {
-      "class_name": "Ntfy",
-      "image": "docker.io/binwiederhier/ntfy:v2.28.0",
-      "max_instances": 1,
-      "instance_type": "lite",
-    },
+  "durable_objects": { "bindings": [{ "name": "TOPIC", "class_name": "Topic" }] },
+  // v1 ran the official ntfy server in a Cloudflare Container (class Ntfy). It billed around the clock, so v2 deletes it
+  // for the per-topic relay. The container application itself is removed with: npx wrangler containers delete <id>
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Ntfy"] },
+    { "tag": "v2", "deleted_classes": ["Ntfy"], "new_sqlite_classes": ["Topic"] },
   ],
-  "durable_objects": { "bindings": [{ "name": "NTFY", "class_name": "Ntfy" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Ntfy"] }],
-  // Secret PUBLISH_TOKEN: the owner token - the web UI (browser password prompt: any user name, the token as password),
-  // other topics and publishing the update ping (scripts/ping-update.ps1 reads it from $env:LYRICDOCK_PUBLISH_TOKEN).
+  // Secret PUBLISH_TOKEN: the owner token - other topics and publishing the update ping (scripts/ping-update.ps1 reads
+  // it from $env:LYRICDOCK_PUBLISH_TOKEN).
   "observability": { "enabled": true },
 }
