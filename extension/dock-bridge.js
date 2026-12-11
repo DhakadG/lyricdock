@@ -644,6 +644,11 @@
   }, 6000);
 
   // ---- keep every paired phone linked. Failed dials back off (1, 2, 4, 8s, then every 10s) and alternate relays.
+  // After 5 minutes offline, once a minute: a screen that is off or gone was redialled every 10 s for ever, ~15k relay
+  // requests a day each - enough to push the relay past its free allowance (docs/ntfy.md). A screen that comes back
+  // after a long absence connects within a minute.
+  const redialDelay = (fails, offlineMs) =>
+    offlineMs > 5 * 60e3 ? 60e3 : Math.min(10000, 1000 * 2 ** Math.min(fails - 1, 4));
   const dial = new Map();
   let adbBusy = false,
     nextAdb = 0;
@@ -678,10 +683,12 @@
           d.busy = false;
           if (s && !links.has(code) && links.get('adb')?.code !== code) {
             d.fails = 0;
+            d.since = 0;
             adopt(code, s, code);
           } else if (!s) {
+            d.since ||= Date.now(); // offline since the first failed dial
             d.fails++;
-            d.next = Date.now() + Math.min(10000, 1000 * 2 ** Math.min(d.fails - 1, 4));
+            d.next = Date.now() + redialDelay(d.fails, Date.now() - d.since);
           } else s.close();
         });
     }

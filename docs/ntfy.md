@@ -95,4 +95,7 @@ curl -s -H "Authorization: Bearer $env:LYRICDOCK_PUBLISH_TOKEN" https://ntfy.los
   open sockets, about 52,000 a month each, so a home with a handful of screens (each listening on 2-3 topics, the
   lobbies shared) stays well inside the Workers plan's included 1M requests and 400,000 GB-s a month. Past that,
   requests are $0.15 a million.
+- **Offline screens:** each failed dial from Spotify is a subscribe, a publish and a close. Redialling a screen that
+  is off every 10 s cost ~15k requests a day per screen (seen 2026-12-11: three such screens, 46k a day), so after 5
+  minutes offline `dock-bridge.js` dials once a minute (`tests/redial.test.mjs`).
 - **Deploys:** a deploy drops open WebSockets and streams; clients reconnect on their own. Kept messages survive.
