@@ -812,6 +812,7 @@ const SRC = {
 };
 P.source = 'bridge';
 function dock(m) {
+  if (m.type === 'shazam') return Listen.answer(m); // this phone's own request (listen.js), not the bridge
   route('bridge', m);
 }
 Rtc.onMessage(m => route('bridge', m)); // same bridge, reached over WebRTC instead of adb

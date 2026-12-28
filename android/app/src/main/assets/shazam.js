@@ -1,7 +1,8 @@
 // Song recognition by sound (listen.js): a Shazam-style audio fingerprint, made on the device from a few seconds of
 // 16 kHz mono audio, so only ~2 KB leaves it (web/src/worker.js /lyrics/shazam sends it on). The format is the one
 // Shazam's apps send - spectral peaks in four frequency bands - as worked out by SongRec (github.com/marin-m/SongRec).
-// Sig.make(Int16Array of 16 kHz samples) -> { uri, samplems }.
+// Sig.make(Int16Array of 16 kHz samples) -> { uri, samplems }; Sig.makeSoon does the same in short slices, so an old
+// phone's lyrics keep moving meanwhile. Sig.to16k brings the page's own recordings (44.1 / 48 kHz) down to 16 kHz.
 const Sig = (() => {
   const N = 2048,
     BINS = 1025,
@@ -44,7 +45,8 @@ const Sig = (() => {
     return out;
   }
 
-  function peaksOf(samples) {
+  // A generator: it pauses every 24 steps (~0.2 s of sound), so the work can be spread out.
+  function* peaksOf(samples) {
     const ring = new Int16Array(N),
       ffts = Array.from({ length: RING }, () => new Float32Array(BINS)),
       spread = Array.from({ length: RING }, () => new Float32Array(BINS)),
@@ -55,8 +57,12 @@ const Sig = (() => {
       si = 0,
       spreadDone = 0;
     const at = (i, k) => (((i + k) % RING) + RING) % RING;
-    for (let c = 0; c + 128 <= samples.length; c += 128) {
-      ring.set(samples.subarray(c, c + 128), ri);
+    // Peaks are looked for 46 steps back: that much silence after the clip, or its last 0.4 s would go unused.
+    const steps = Math.floor(samples.length / 128),
+      quiet = new Int16Array(128);
+    for (let c = 0; c < steps + 46; c++) {
+      if (c % 24 === 23) yield;
+      ring.set(c < steps ? samples.subarray(c * 128, c * 128 + 128) : quiet, ri);
       ri = (ri + 128) & (N - 1);
       for (let i = 0; i < N; i++) win[i] = ring[(i + ri) & (N - 1)] * HANN[i];
       const f = power(win);
@@ -171,10 +177,64 @@ const Sig = (() => {
     for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
     return btoa(s);
   };
-  return {
-    make: samples => ({
-      uri: 'data:audio/vnd.shazam.sig;base64,' + b64(encode(peaksOf(samples), samples.length)),
-      samplems: Math.round((samples.length / 16000) * 1000),
-    }),
-  };
+  const pack = (samples, bands) => ({
+    uri: 'data:audio/vnd.shazam.sig;base64,' + b64(encode(bands, samples.length)),
+    samplems: Math.round((samples.length / 16000) * 1000),
+  });
+  function make(samples) {
+    const g = peaksOf(samples);
+    for (;;) {
+      const s = g.next();
+      if (s.done) return pack(samples, s.value);
+    }
+  }
+  async function makeSoon(samples) {
+    const g = peaksOf(samples);
+    for (let t = performance.now(); ;) {
+      const s = g.next();
+      if (s.done) return pack(samples, s.value);
+      if (performance.now() - t > 8) {
+        await new Promise(r => setTimeout(r, 0));
+        t = performance.now();
+      }
+    }
+  }
+
+  // Low-pass (windowed sinc, 7.2 kHz) and resample in one go. Plain averaging let sound above 8 kHz (cymbals, hiss) fold
+  // down into the bands the fingerprint reads. The filter is worked out once per rate, at 32 positions between samples.
+  const firs = new Map();
+  function to16k(x, rate) {
+    const PH = 32,
+      half = Math.ceil((16 * rate) / 16000),
+      len = 2 * half;
+    if (!firs.has(rate)) {
+      const fc = Math.min(7200, rate * 0.45) / rate;
+      firs.set(
+        rate,
+        Array.from({ length: PH }, (_, p) => {
+          const h = Float32Array.from({ length: len }, (_, k) => {
+            const d = k - half + 1 - p / PH,
+              w = 0.5 + 0.5 * Math.cos((Math.PI * d) / half);
+            return (d ? Math.sin(2 * Math.PI * fc * d) / (Math.PI * d) : 2 * fc) * (Math.abs(d) < half ? w : 0);
+          });
+          const sum = h.reduce((a, b) => a + b, 0);
+          return h.map(v => v / sum);
+        }),
+      );
+    }
+    const fir = firs.get(rate),
+      ratio = rate / 16000,
+      out = new Float32Array(Math.floor(x.length / ratio));
+    for (let i = 0; i < out.length; i++) {
+      const at = Math.round(i * ratio * PH) / PH,
+        i0 = Math.floor(at),
+        h = fir[Math.round((at - i0) * PH)],
+        from = i0 - half + 1;
+      let s = 0;
+      for (let k = Math.max(0, -from), n = Math.min(len, x.length - from); k < n; k++) s += x[from + k] * h[k];
+      out[i] = s;
+    }
+    return out;
+  }
+  return { make, makeSoon, to16k };
 })();

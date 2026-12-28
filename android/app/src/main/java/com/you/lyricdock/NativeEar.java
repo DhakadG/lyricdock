@@ -50,6 +50,11 @@ class NativeEar implements Runnable {
             AudioDeviceInfo pick = "headset".equals(which) && headset != null ? headset : builtin;
             if (pick != null) e.rec.setPreferredDevice(pick);
             e.rec.startRecording();
+            // the mic is taken (a call, another recorder): no exception, it just doesn't record
+            if (e.rec.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                e.rec.release();
+                return false;
+            }
         } catch (Exception x) {
             if (e.rec != null) e.rec.release();
             return false;
@@ -69,7 +74,8 @@ class NativeEar implements Runnable {
         short[] buf = new short[1024];
         while (!stop) {
             int n = rec.read(buf, 0, buf.length);
-            if (n <= 0) continue;
+            if (n < 0) break; // the recorder died (audio service restart): the page hears nothing new and starts it again
+            if (n == 0) continue;
             double sum = 0;
             synchronized (this) {
                 for (int i = 0; i < n; i++) {

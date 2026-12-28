@@ -144,6 +144,18 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
         return NativeEar.clip(ms);
     }
 
+    @JavascriptInterface
+    public boolean micAllowed() {
+        return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    // Listen's fingerprint to Shazam (ShazamFetch.java); the answer comes back through deliver().
+    @JavascriptInterface
+    public void shazam(int id, String uri, int ms) {
+        new Thread(new ShazamFetch(this, id, uri, ms)).start();
+    }
+
     // Search -> play with Spotify running nowhere (spotify.js control): Spotify's app opened on the song, so it becomes
     // a device the Web API can play on; then the dock comes back (toFront). false = no Spotify app here.
     @JavascriptInterface

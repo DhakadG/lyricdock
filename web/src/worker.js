@@ -168,8 +168,10 @@ async function spotifySearch(req, env, ctx) {
 }
 
 // /lyrics/shazam: recognition by sound (listen.js). The page makes the fingerprint (shazam.js) and posts it here; Shazam
-// answers no browser, so it goes on from here. Unofficial: Shazam's own apps' endpoint, no key - it can change or refuse
-// without notice. Only the song comes back, and where in it the sample started (offset, seconds).
+// answers no browser, so it goes on from here. (The phone app asks Shazam itself first, ShazamFetch.java; this is its second
+// way.) Unofficial: Shazam's own apps' endpoint, no key - it can change or refuse without notice, and it counts requests by
+// address, which Cloudflare's customers share: 429 comes back with how long to wait. Only the song comes back, and where in
+// it the sample started (offset, seconds). Failures are logged (Workers Logs: "shazam"), without who asked or the sound.
 async function shazam(req, env) {
   if (req.method === 'OPTIONS')
     return new Response(null, {
@@ -190,10 +192,54 @@ async function shazam(req, env) {
   const sig = await req.json().catch(() => null);
   if (!/^data:audio\/vnd\.shazam\.sig;base64,[A-Za-z0-9+/=]{100,40000}$/.test(sig?.uri || '') || !(sig.samplems > 0))
     return out({ error: 'bad signature' }, 400);
-  if (env.LYRICS_LIMIT && !(await env.LYRICS_LIMIT.limit({ key: me.email || me.sub })).success)
-    return out({ error: 'slow down' }, 429);
+  // (its own limit: Listen asks all the time, and used up the one the lyrics lookups need)
+  const fail = (error, status, wait = 0) => {
+    console.warn(
+      JSON.stringify({
+        at: 'shazam',
+        error,
+        wait,
+        samplems: sig.samplems,
+        colo: req.cf?.colo,
+        ua: req.headers.get('user-agent'),
+      }),
+    );
+    return out({ error, wait }, status);
+  };
+  if (env.SHAZAM_LIMIT && !(await env.SHAZAM_LIMIT.limit({ key: me.email || me.sub })).success)
+    return fail('slow down', 429, 20);
+  let r = await tag(sig);
+  if (!r || r.status >= 500) r = await tag(sig); // a hiccup: once more
+  if (!r) return fail('shazam unreachable', 502);
+  if (r.status === 429) return fail('shazam 429', 429, retryAfter(r));
+  if (!r.ok) return fail(`shazam ${r.status}`, 502);
+  if (r.status === 204) return out({ found: false });
+  const j = await r.json().catch(() => null);
+  if (!j) return fail('shazam answered no JSON', 502);
+  const t = j.track;
+  if (!t) return out({ found: false, retryms: j.retryms ?? null });
+  const meta = k => t.sections?.find(s => s.type === 'SONG')?.metadata?.find(m => m.title === k)?.text;
+  return out({
+    found: true,
+    key: t.key,
+    title: t.title,
+    artist: t.subtitle,
+    album: meta('Album') ?? '',
+    isrc: t.isrc ?? null,
+    art: t.images?.coverarthq || t.images?.coverart || null,
+    offset: j.matches?.[0]?.offset ?? 0,
+    skew: j.matches?.[0]?.timeskew ?? 0,
+  });
+}
+// Retry-After in seconds: a number, or a date
+function retryAfter(r) {
+  const h = r.headers.get('retry-after') || '';
+  return /^\d+$/.test(h) ? +h : Math.max(0, Math.ceil((Date.parse(h) - Date.now()) / 1000) || 0);
+}
+// one question to Shazam; null = no answer within 7 s
+function tag(sig) {
   const now = Date.now();
-  const r = await fetch(
+  return fetch(
     `https://amp.shazam.com/discovery/v5/en/US/android/-/tag/${crypto.randomUUID().toUpperCase()}/${crypto.randomUUID()}?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3`,
     {
       method: 'POST',
@@ -208,25 +254,9 @@ async function shazam(req, env) {
         timestamp: now,
         timezone: 'Europe/Paris',
       }),
+      signal: AbortSignal.timeout(7000),
     },
   ).catch(() => null);
-  if (!r) return out({ error: 'shazam unreachable' }, 502);
-  if (!r.ok) return out({ error: `shazam ${r.status}` }, 502);
-  const j = await r.json().catch(() => ({})),
-    t = j.track;
-  if (!t) return out({ found: false, retryms: j.retryms ?? null });
-  const meta = k => t.sections?.find(s => s.type === 'SONG')?.metadata?.find(m => m.title === k)?.text;
-  return out({
-    found: true,
-    key: t.key,
-    title: t.title,
-    artist: t.subtitle,
-    album: meta('Album') ?? '',
-    isrc: t.isrc ?? null,
-    art: t.images?.coverarthq || t.images?.coverart || null,
-    offset: j.matches?.[0]?.offset ?? 0,
-    skew: j.matches?.[0]?.timeskew ?? 0,
-  });
 }
 
 export default {
