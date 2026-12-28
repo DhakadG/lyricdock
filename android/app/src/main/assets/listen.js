@@ -1,9 +1,12 @@
 // Playback source "Listen": names the song playing nearby by its sound, like Shazam, and follows it song after song
 // until Stop. The microphone (or, in a desktop browser, a shared tab / screen) stays open into a 20 s ring buffer with
 // a loudness meter; a fingerprint is made on this device from the last few seconds (shazam.js, ~2 KB) and Shazam names
-// it through LyricDock's server (web/src/worker.js /lyrics/shazam), with where in the song the clip started.
-// Rhythm (after lyricsync.in): name a song once 4.5 s of sound were heard; while following it, check again every
-// ~10 s (6 s clips) - a jump over 1 s is taken, smaller drift blended in; quiet pauses the clock, sound coming back
+// it, with where in the song the clip started. The phone app asks Shazam itself (ShazamFetch.java): LyricDock's server
+// shares its addresses with everyone else on Cloudflare, so Shazam can refuse it for requests that aren't ours. The
+// server (web/src/worker.js /lyrics/shazam) is the web app's way, and the phone's second one.
+// Rhythm (after lyricsync.in): a first try once 3.5 s of sound were heard, then longer clips (up to 12 s) until it has a
+// name; while following it, check again every ~10 s (6 s clips), ~15 s once two checks agreed, and just after the song
+// should end - a jump over 1 s is taken, smaller drift blended in; quiet pauses the clock, sound coming back
 // resumes it and checks sooner; 30 s of quiet, or 8 s past the song's end, means the next song. Lyrics and the Spotify
 // match come from Named (phone.js), as for other songs known by name.
 const Listen = (() => {
@@ -41,7 +44,9 @@ const Listen = (() => {
       // Bluetooth earbuds' mic and cuts the music playing into them.
       if (kind === 'mic' && !window.LYRICDOCK_WEB && typeof window.Dock?.earStart === 'function') {
         if (!Dock.earStart(Settings.S.listenMic || 'phone'))
-          throw Object.assign(new Error('allow the microphone, then tap Listen again'), { name: 'NotAllowedError' });
+          throw micAllowed()
+            ? new Error('another app is using the microphone')
+            : Object.assign(new Error('allow the microphone'), { name: 'NotAllowedError' });
         let total = -1;
         Object.assign(this, {
           on: true,
@@ -194,20 +199,14 @@ const Listen = (() => {
         return { pcm, start: now() - (+age || 0) - (pcm.length / 16000) * 1000 };
       }
       const k = Math.min(Math.floor(sec * this.rate), this.total, this.ring.length),
-        ratio = this.rate / 16000,
-        out = new Int16Array(Math.floor(k / ratio));
-      let j0 = (this.w - k + this.ring.length) % this.ring.length,
-        peak = 0;
-      const at = i => this.ring[(j0 + i) % this.ring.length];
-      const f = new Float32Array(out.length);
-      for (let i = 0; i < out.length; i++) {
-        const a = Math.floor(i * ratio),
-          b = Math.min(k, Math.floor((i + 1) * ratio)); // box filter: cheap anti-aliasing
-        let s = 0;
-        for (let x = a; x < b; x++) s += at(x);
-        f[i] = s / Math.max(1, b - a);
-        peak = Math.max(peak, Math.abs(f[i]));
-      }
+        raw = new Float32Array(k),
+        j0 = (this.w - k + this.ring.length) % this.ring.length;
+      raw.set(this.ring.subarray(j0, j0 + k));
+      if (j0 + k > this.ring.length) raw.set(this.ring.subarray(0, j0 + k - this.ring.length), this.ring.length - j0);
+      const f = Sig.to16k(raw, this.rate),
+        out = new Int16Array(f.length);
+      let peak = 0;
+      for (const v of f) peak = Math.max(peak, Math.abs(v));
       const gain = peak > 0 && peak < 0.25 ? 0.5 / peak : 1;
       for (let i = 0; i < out.length; i++) out[i] = Math.max(-32768, Math.min(32767, Math.round(f[i] * gain * 32767)));
       return { pcm: out, start: this.lastWall - (k / this.rate) * 1000 };
@@ -236,20 +235,26 @@ const Listen = (() => {
     correct(est) {
       const d = est - this.pos();
       this.set(Math.abs(d) > 1000 ? est : this.pos() + 0.7 * d);
+      return Math.abs(d);
     },
   };
 
   let want = '',
-    song = null, // {key}: Shazam's id for the song followed
+    song = null, // {key, name, steady, maybe}: Shazam's id for the song followed, checks in a row that agreed, another one named once
     inflight = false,
+    run = 0, // counts Listen / Stop: an answer to an earlier one is dropped
     nextAt = 0,
-    fails = 0,
+    misses = 0, // in a row: Shazam answered, but didn't know it
+    errors = 0, // in a row: Shazam didn't answer
+    trouble = '',
     paused = false,
     gapSeen = 0,
     retryAt = 0,
     retries = 0,
     beat = 0;
   const say = m => window.notice?.(m, 4000);
+  // the phone app's microphone permission
+  const micAllowed = () => (typeof window.Dock?.micAllowed === 'function' ? Dock.micAllowed() : false);
   const pos = () => n.msg({ type: 'pos', pos: clock.pos(), playing: clock.running });
 
   function tick() {
@@ -283,41 +288,141 @@ const Listen = (() => {
     }
     if (t < nextAt) return;
     const heard = ear.audibleFor();
-    if (!song) heard >= 4.5 && identify(Math.min(10, Math.max(5, heard)));
+    if (!song) heard >= 3.5 && identify(Math.min(12, heard));
     else if (heard >= 3.2) identify(Math.min(6, heard));
   }
 
-  async function identify(sec) {
-    inflight = true;
-    const { pcm, start } = ear.clip(sec);
-    let r;
+  // ---- asking Shazam. Both ways give {found, key, title, ...} or throw an Error with .code (HTTP status, 0 = no answer)
+  // and .wait (seconds Shazam asked for, if it did).
+  const failed = (msg, code = 0, wait = 0) => Object.assign(new Error(msg), { code, wait });
+  const asked = new Map(); // id -> the phone app's answer (answer())
+  let lastId = 0;
+  function direct(sig) {
+    return new Promise((ok, no) => {
+      const id = ++lastId,
+        done = m => {
+          clearTimeout(late);
+          asked.delete(id);
+          if (m.status === 204) return ok({ found: false });
+          let j = null;
+          try {
+            j = JSON.parse(m.text);
+          } catch (e) {}
+          if (m.status !== 200 || !j) return no(failed(`shazam ${m.status || 'unreachable'}`, m.status, +m.wait || 0));
+          ok(songOf(j));
+        },
+        late = setTimeout(() => done({ status: 0 }), 16000);
+      asked.set(id, done);
+      Dock.shazam(id, sig.uri, sig.samplems);
+    });
+  }
+  // the same fields web/src/worker.js picks from Shazam's answer
+  function songOf(j) {
+    const t = j.track;
+    if (!t) return { found: false };
+    const album = t.sections?.find(s => s.type === 'SONG')?.metadata?.find(m => m.title === 'Album')?.text;
+    return {
+      found: true,
+      key: t.key,
+      title: t.title,
+      artist: t.subtitle,
+      album: album ?? '',
+      isrc: t.isrc ?? null,
+      art: t.images?.coverarthq || t.images?.coverart || null,
+      offset: j.matches?.[0]?.offset ?? 0,
+    };
+  }
+  async function viaServer(sig) {
+    const c = new AbortController(), // (AbortSignal.timeout needs Chrome 103)
+      late = setTimeout(() => c.abort(), 20000);
     try {
-      r = await fetch(SERVER, {
+      const r = await fetch(SERVER, {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(window.Account?.headers() ?? {}) },
-        body: JSON.stringify(Sig.make(pcm)),
-      }).then(x => x.json());
-      if (r.error) throw new Error(r.error);
+        body: JSON.stringify(sig),
+        signal: c.signal,
+      }).catch(() => null);
+      if (!r) throw failed('server unreachable');
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j || j.error) throw failed(j?.error || `server ${r.status}`, r.status, +j?.wait || 0);
+      return j;
+    } finally {
+      clearTimeout(late);
+    }
+  }
+  async function ask(sig) {
+    if (window.LYRICDOCK_WEB || typeof window.Dock?.shazam !== 'function') return viaServer(sig);
+    try {
+      return await direct(sig);
     } catch (e) {
-      inflight = false;
-      fails++;
-      nextAt = now() + 6000;
-      if (fails === 1) say(`Couldn't ask Shazam: ${e.message || e}`);
+      if (e.code === 429) throw e; // asked to slow down: wait, don't go around it
+      report(e.message + ', direct');
+      return viaServer(sig);
+    }
+  }
+
+  // Failures reach the dashboard's events (cloudPing: the error only, never the song or the sound), each at most every 10 min.
+  const told = new Map();
+  function report(what) {
+    if (now() - (told.get(what) ?? -1e9) < 600000) return;
+    told.set(what, now());
+    window.cloudPing?.('error', `Listen: ${what}`);
+  }
+
+  function onError(e) {
+    errors++;
+    report(e.message);
+    const wait = Math.max(e.wait || 0, Math.min(60, (e.code === 429 ? 15 : 4) * 2 ** (errors - 1)));
+    nextAt = now() + wait * 1000;
+    trouble =
+      navigator.onLine === false
+        ? "No internet - can't name songs until it's back"
+        : e.code === 401
+          ? 'Sign in to LyricDock again to name songs'
+          : e.code === 429
+            ? `Shazam asked to slow down - trying again in ${Math.round(wait)} s`
+            : `Couldn't reach Shazam (${e.message}) - still trying`;
+    // a single hiccup is retried quietly; one that needs the user, or goes on, is said once
+    if (errors === (e.code === 401 || e.code === 429 ? 1 : 2)) say(trouble);
+  }
+
+  const nameOf = r => `${r.title}|${r.artist}`.toLowerCase();
+
+  async function identify(sec) {
+    const mine = run;
+    inflight = true;
+    let r, start;
+    try {
+      const clip = ear.clip(sec);
+      start = clip.start;
+      r = await ask(await Sig.makeSoon(clip.pcm));
+    } catch (e) {
+      if (mine === run) {
+        inflight = false;
+        onError(e);
+      }
       return;
     }
+    if (mine !== run) return;
     inflight = false;
-    if (!ear.on) return;
+    errors = 0;
+    trouble = '';
     if (!r.found) {
-      fails++;
-      nextAt = now() + Math.min(2500 * (1 + fails), 12000);
-      if (!song && fails === 3) say("Still can't name it - turn the music up or move closer");
+      misses++;
+      if (song) song.steady = 0;
+      nextAt = now() + (song ? Math.min(2500 * (1 + misses), 12000) : [2000, 2500, 4000, 7000][misses - 1] || 12000);
+      if (!song && misses === 4) say("Still can't name it - turn the music up or move closer");
       return;
     }
-    fails = 0;
+    misses = 0;
     const est = r.offset * 1000 + (now() - start); // where the song is right now
-    if (song?.key === r.key) {
-      clock.correct(est);
-      nextAt = now() + 10000;
+    // (Shazam lists some recordings twice: the same title and artist under another key is no new song)
+    if (song && (song.key === r.key || song.name === nameOf(r))) {
+      song.maybe = null;
+      song.steady = clock.correct(est) < 400 ? song.steady + 1 : 0;
+      nextAt = now() + (song.steady >= 2 ? 15000 : 10000);
+      const left = n.dur() - clock.pos(); // the next song often starts without a gap: look right after this one's end
+      if (n.dur() && left > 0) nextAt = Math.min(nextAt, Math.max(now() + 5000, now() + left + 4000));
       pos();
       return;
     }
@@ -328,7 +433,7 @@ const Listen = (() => {
       nextAt = now() + 3000;
       return;
     }
-    song = { key: r.key };
+    song = { key: r.key, name: nameOf(r), steady: 0, maybe: null };
     clock.set(est);
     clock.play();
     nextAt = now() + 8000;
@@ -345,6 +450,7 @@ const Listen = (() => {
     });
     pos();
   }
+  addEventListener('online', () => (nextAt = Math.min(nextAt, now() + 500)));
 
   // never stop on its own: take the mic back after a call, wake audio the browser put to sleep
   async function keepAlive() {
@@ -365,16 +471,33 @@ const Listen = (() => {
   }
   setInterval(keepAlive, 2000);
 
+  // Android's permission question is on screen: start as soon as it is allowed, without a second tap.
+  let waiting = 0;
+  function startOnceAllowed() {
+    clearInterval(waiting);
+    const until = now() + 60000;
+    waiting = setInterval(() => {
+      if (want || now() > until) clearInterval(waiting);
+      else if (micAllowed()) {
+        clearInterval(waiting);
+        start();
+      }
+    }, 500);
+  }
+
   async function start() {
+    clearInterval(waiting);
     const kind = Settings.S.listenFrom === 'tab' && navigator.mediaDevices?.getDisplayMedia ? 'tab' : 'mic';
     try {
       await ear.start(kind);
     } catch (e) {
       ear.stop();
+      const denied = /NotAllowed|Security/.test(e?.name);
+      if (denied && !window.LYRICDOCK_WEB && typeof window.Dock?.micAllowed === 'function') startOnceAllowed();
       say(
-        /NotAllowed|Security/.test(e?.name)
+        denied
           ? kind === 'mic'
-            ? 'LyricDock needs the microphone to listen - allow it and try again'
+            ? 'LyricDock needs the microphone to listen - allow it to start'
             : 'LyricDock was not allowed to hear the tab'
           : `Couldn't start listening: ${e.message || e}`,
       );
@@ -387,7 +510,10 @@ const Listen = (() => {
       Settings.set('source', 'listen', false);
     }
     song = null;
-    fails = retries = 0;
+    run++;
+    inflight = false;
+    misses = errors = retries = 0;
+    trouble = '';
     nextAt = 0;
     clearInterval(beat);
     beat = setInterval(() => song && pos(), 1000); // the beat the screen's clock follows
@@ -399,6 +525,9 @@ const Listen = (() => {
   function stop(msg) {
     want = '';
     song = null;
+    run++;
+    inflight = false;
+    clearInterval(waiting);
     if (before && Settings.S.source === 'listen') Settings.set('source', before, false);
     before = null;
     ear.stop();
@@ -413,6 +542,9 @@ const Listen = (() => {
     listen: start,
     stop: () => stop(),
     listening: () => !!want,
+    status: () =>
+      !want ? '' : trouble || (song ? 'Listening - song after song, until Stop' : 'Listening for a song…'),
+    answer: m => asked.get(m.id)?.(m), // ShazamFetch.java, through app.js
     app: n.app,
     onMessage: n.onMessage,
   };

@@ -1011,8 +1011,8 @@ const Settings = (() => {
         Settings.close();
         Listen.listen(); // (in the tap itself: browsers only open the mic / a share from a tap)
       },
-      info: () => (window.Listen?.listening() ? 'Listening - song after song, until Stop' : ''),
-      help: "Names the song with Shazam after a few seconds of music and starts the lyrics at the line being sung, then keeps listening: it checks the timing every few seconds, pauses with the music and names each next song, until Stop. Only fingerprints of the sound (about 2 KB each) leave this device, never the recording. Shazam's own apps' service, used without an agreement: it may stop working without notice.",
+      info: () => window.Listen?.status() ?? '',
+      help: "Names the song with Shazam after a few seconds of music and starts the lyrics at the line being sung, then keeps listening: it checks the timing every few seconds, pauses with the music and names each next song, until Stop. Only fingerprints of the sound (about 2 KB each) leave this device, never the recording; the Android app sends them straight to Shazam, the web app through LyricDock's server. Shazam's own apps' service, used without an agreement: it may stop working without notice.",
     },
     {
       k: 'listenMic',
