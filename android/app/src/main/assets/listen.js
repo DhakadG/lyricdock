@@ -45,7 +45,7 @@ const Listen = (() => {
       if (kind === 'mic' && !window.LYRICDOCK_WEB && typeof window.Dock?.earStart === 'function') {
         if (!Dock.earStart(Settings.S.listenMic || 'phone'))
           throw micAllowed()
-            ? new Error('another app is using the microphone')
+            ? Object.assign(new Error('another app is using the microphone'), { name: 'NotReadableError' })
             : Object.assign(new Error('allow the microphone'), { name: 'NotAllowedError' });
         let total = -1;
         Object.assign(this, {
@@ -244,6 +244,7 @@ const Listen = (() => {
     inflight = false,
     run = 0, // counts Listen / Stop: an answer to an earlier one is dropped
     nextAt = 0,
+    holdUntil = 0, // Shazam asked to wait until then: nothing asks sooner, not even Stop and Listen again
     misses = 0, // in a row: Shazam answered, but didn't know it
     errors = 0, // in a row: Shazam didn't answer
     trouble = '',
@@ -286,7 +287,7 @@ const Listen = (() => {
       gapSeen = ear.lastGap;
       if (song) nextAt = Math.min(nextAt, t + 3500); // a short gap: check sooner
     }
-    if (t < nextAt) return;
+    if (t < Math.max(nextAt, holdUntil)) return;
     const heard = ear.audibleFor();
     if (!song) heard >= 3.5 && identify(Math.min(12, heard));
     else if (heard >= 3.2) identify(Math.min(6, heard));
@@ -296,7 +297,7 @@ const Listen = (() => {
   // and .wait (seconds Shazam asked for, if it did).
   const failed = (msg, code = 0, wait = 0) => Object.assign(new Error(msg), { code, wait });
   const asked = new Map(); // id -> the phone app's answer (answer())
-  let lastId = 0;
+  let lastId = Math.floor(Math.random() * 1e9); // not 0: a reloaded page must not take the old page's answer for its own
   function direct(sig) {
     return new Promise((ok, no) => {
       const id = ++lastId,
@@ -309,7 +310,11 @@ const Listen = (() => {
             j = JSON.parse(m.text);
           } catch (e) {}
           if (m.status !== 200 || !j) return no(failed(`shazam ${m.status || 'unreachable'}`, m.status, +m.wait || 0));
-          ok(songOf(j));
+          try {
+            ok(songOf(j));
+          } catch (e) {
+            no(failed('shazam answered something new', m.status));
+          }
         },
         late = setTimeout(() => done({ status: 0 }), 16000);
       asked.set(id, done);
@@ -374,13 +379,14 @@ const Listen = (() => {
     report(e.message);
     const wait = Math.max(e.wait || 0, Math.min(60, (e.code === 429 ? 15 : 4) * 2 ** (errors - 1)));
     nextAt = now() + wait * 1000;
+    if (e.code === 429) holdUntil = nextAt;
     trouble =
       navigator.onLine === false
         ? "No internet - can't name songs until it's back"
         : e.code === 401
           ? 'Sign in to LyricDock again to name songs'
           : e.code === 429
-            ? `Shazam asked to slow down - trying again in ${Math.round(wait)} s`
+            ? `Shazam asked to slow down - trying again in ${wait < 100 ? Math.round(wait) + ' s' : Math.round(wait / 60) + ' min'}`
             : `Couldn't reach Shazam (${e.message}) - still trying`;
     // a single hiccup is retried quietly; one that needs the user, or goes on, is said once
     if (errors === (e.code === 401 || e.code === 429 ? 1 : 2)) say(trouble);
@@ -395,7 +401,9 @@ const Listen = (() => {
     try {
       const clip = ear.clip(sec);
       start = clip.start;
-      r = await ask(await Sig.makeSoon(clip.pcm));
+      const sig = await Sig.makeSoon(clip.pcm);
+      if (mine !== run) return; // stopped meanwhile: nothing is sent
+      r = await ask(sig);
     } catch (e) {
       if (mine === run) {
         inflight = false;
@@ -409,7 +417,7 @@ const Listen = (() => {
     trouble = '';
     if (!r.found) {
       misses++;
-      if (song) song.steady = 0;
+      if (song) Object.assign(song, { steady: 0, maybe: null });
       nextAt = now() + (song ? Math.min(2500 * (1 + misses), 12000) : [2000, 2500, 4000, 7000][misses - 1] || 12000);
       if (!song && misses === 4) say("Still can't name it - turn the music up or move closer");
       return;
@@ -471,29 +479,28 @@ const Listen = (() => {
   }
   setInterval(keepAlive, 2000);
 
-  // Android's permission question is on screen: start as soon as it is allowed, without a second tap.
+  // Android's permission question is on screen, or another app holds the microphone: start as soon as it can be had (for
+  // a minute), without a second tap.
   let waiting = 0;
-  function startOnceAllowed() {
+  function startOnceFree() {
     clearInterval(waiting);
     const until = now() + 60000;
     waiting = setInterval(() => {
       if (want || now() > until) clearInterval(waiting);
-      else if (micAllowed()) {
-        clearInterval(waiting);
-        start();
-      }
-    }, 500);
+      else if (micAllowed()) start(true);
+    }, 1000);
   }
 
-  async function start() {
-    clearInterval(waiting);
+  async function start(again = false) {
+    if (!again) clearInterval(waiting);
     const kind = Settings.S.listenFrom === 'tab' && navigator.mediaDevices?.getDisplayMedia ? 'tab' : 'mic';
     try {
       await ear.start(kind);
     } catch (e) {
       ear.stop();
+      if (again) return false;
       const denied = /NotAllowed|Security/.test(e?.name);
-      if (denied && !window.LYRICDOCK_WEB && typeof window.Dock?.micAllowed === 'function') startOnceAllowed();
+      if (!window.LYRICDOCK_WEB && typeof window.Dock?.micAllowed === 'function') startOnceFree();
       say(
         denied
           ? kind === 'mic'
@@ -539,7 +546,7 @@ const Listen = (() => {
 
   return {
     available: () => !!navigator.mediaDevices?.getUserMedia && !!window.AudioContext,
-    listen: start,
+    listen: () => start(),
     stop: () => stop(),
     listening: () => !!want,
     status: () =>

@@ -211,7 +211,7 @@ async function shazam(req, env) {
   let r = await tag(sig);
   if (!r || r.status >= 500) r = await tag(sig); // a hiccup: once more
   if (!r) return fail('shazam unreachable', 502);
-  if (r.status === 429) return fail('shazam 429', 429, Math.min(+r.headers.get('retry-after') || 0, 600));
+  if (r.status === 429) return fail('shazam 429', 429, retryAfter(r));
   if (!r.ok) return fail(`shazam ${r.status}`, 502);
   if (r.status === 204) return out({ found: false });
   const j = await r.json().catch(() => null);
@@ -230,6 +230,11 @@ async function shazam(req, env) {
     offset: j.matches?.[0]?.offset ?? 0,
     skew: j.matches?.[0]?.timeskew ?? 0,
   });
+}
+// Retry-After in seconds: a number, or a date
+function retryAfter(r) {
+  const h = r.headers.get('retry-after') || '';
+  return /^\d+$/.test(h) ? +h : Math.max(0, Math.ceil((Date.parse(h) - Date.now()) / 1000) || 0);
 }
 // one question to Shazam; null = no answer within 7 s
 function tag(sig) {

@@ -64,7 +64,11 @@ class ShazamFetch implements Runnable {
             }
             int code = c.getResponseCode();
             String after = c.getHeaderField("Retry-After");
-            if (after != null && after.matches("\\d{1,5}")) wait = after;
+            if (after != null && after.matches("\\d{1,9}")) wait = after;
+            else { // or a date
+                long at = c.getHeaderFieldDate("Retry-After", 0);
+                if (at > now) wait = String.valueOf((at - now) / 1000 + 1);
+            }
             if (code == 200)
                 try (InputStream in = c.getInputStream()) {
                     ByteArrayOutputStream out = new ByteArrayOutputStream();

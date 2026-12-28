@@ -11,7 +11,7 @@ const track = (key, title = 'Song ' + key) => ({
 });
 
 // direct: ShazamFetch's answers in turn (the last one repeats); server: the same for /lyrics/shazam
-function world({ direct, server = [], allowed = true }) {
+function world({ direct, server = [], allowed = true, busy = false }) {
   let t = 0;
   const timers = new Set(),
     log = { direct: 0, server: 0, said: [], pings: [], tracks: [], pos: null };
@@ -27,7 +27,7 @@ function world({ direct, server = [], allowed = true }) {
     setInterval: (f, ms) => add(f, ms, ms),
     clearTimeout: x => timers.delete(x),
     clearInterval: x => timers.delete(x),
-    addEventListener() {},
+    addEventListener: (e, f) => (log[e] = f),
     navigator: { mediaDevices: {}, onLine: true },
     document: { visibilityState: 'visible' },
     AbortController,
@@ -47,7 +47,7 @@ function world({ direct, server = [], allowed = true }) {
       return { ok: status < 400, status, json: async () => body };
     },
     Dock: {
-      earStart: () => allowed,
+      earStart: () => allowed && !busy,
       earStop() {},
       micAllowed: () => allowed,
       earLevel: () => JSON.stringify({ rms: 0.1, total: t + 1, age: 0 }),
@@ -72,7 +72,7 @@ function world({ direct, server = [], allowed = true }) {
       await new Promise(r => setImmediate(r));
     }
   };
-  return { c, log, run, allow: () => (allowed = true) };
+  return { c, log, run, allow: () => (allowed = true), free: () => (busy = false) };
 }
 
 test('names the song by asking Shazam from the phone, the server not needed', async () => {
@@ -138,4 +138,41 @@ test('starts by itself once the microphone is allowed', async () => {
   w.allow();
   await w.run(6000);
   assert.deepEqual(w.log.tracks, ['Song 9']);
+});
+
+test('a miss between two odd answers: they are not twice in a row', async () => {
+  const none = { status: 200, text: '{}' };
+  const w = world({ direct: [track('1'), track('2'), none, track('2'), track('1')] });
+  await w.c.Listen.listen();
+  await w.run(60000);
+  assert.deepEqual(w.log.tracks, ['Song 1']);
+});
+
+test('the network coming back does not cut a 429 short', async () => {
+  const w = world({ direct: [{ status: 429, wait: '40', text: '' }, track('1')] });
+  await w.c.Listen.listen();
+  await w.run(6000);
+  w.log.online();
+  await w.run(25000);
+  assert.equal(w.log.direct, 1);
+});
+
+test('an answer in an unknown shape goes to the server', async () => {
+  const w = world({
+    direct: [{ status: 200, text: '{"track":{"sections":{}}}' }],
+    server: [[200, { found: true, key: '2', title: 'Two', artist: 'A', offset: 1 }]],
+  });
+  await w.c.Listen.listen();
+  await w.run(8000);
+  assert.deepEqual(w.log.tracks, ['Two']);
+});
+
+test('starts by itself once another app lets go of the microphone, said once', async () => {
+  const w = world({ direct: [track('1')], busy: true });
+  assert.equal(await w.c.Listen.listen(), false);
+  await w.run(5000);
+  assert.equal(w.log.said.length, 1);
+  w.free();
+  await w.run(8000);
+  assert.deepEqual(w.log.tracks, ['Song 1']);
 });
