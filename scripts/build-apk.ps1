@@ -51,8 +51,8 @@ Set-Content "$out\AndroidManifest.xml" $manifest
 if ($LASTEXITCODE) { throw 'aapt2 link failed' }
 
 $src = @(Get-ChildItem "$app\java", "$out\gen" -Recurse -Filter *.java | ForEach-Object FullName)
-# -g: with javac's default debug info, d8 8.x NPEs on the inner classes.
-javac -nowarn -g -source 8 -target 8 -bootclasspath $jar -cp ($libs -join ';') -d "$out\classes" @src 2>&1 | Where-Object { $_ -notmatch 'warning' }
+# -g and -parameters: without them d8 8.x NPEs on inner classes and, from JDK 21, on unnamed synthetic parameters.
+javac -nowarn -g -parameters -source 8 -target 8 -bootclasspath $jar -cp ($libs -join ';') -d "$out\classes" @src 2>&1 | Where-Object { $_ -notmatch 'warning' }
 if ($LASTEXITCODE) { throw 'javac failed' }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
