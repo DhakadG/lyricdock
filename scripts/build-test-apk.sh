@@ -2,6 +2,9 @@
 # A side-by-side beta: "LyricDock Test" (com.you.lyricdock.test), installable next to the real app. For machines without
 # the Android SDK or the release key (Linux; releases stay with release.ps1). Needs: java 17+, aapt, zipalign, apksigner,
 # python3, curl.   scripts/build-test-apk.sh 1.8.35 out.apk
+# Leaves out "Music from other apps" (PlayerWatch): Play Protect refuses APKs from a browser or file manager that declare a
+# notification listener. The beta follows the Spotify account instead. LYRICDOCK_TEST_FULL=1 keeps it, for installing with adb.
+# https://developers.google.com/android/play-protect/warning-dev-guidance
 # LYRICDOCK_TEST_KEY: the keystore to sign with (made when missing). Updates only install over a build with the same key.
 set -euo pipefail
 ver=${1:?version} apk=$(realpath -m "${2:?output apk}")
@@ -21,13 +24,16 @@ rm -rf "$out" && mkdir -p "$out/gen" "$out/classes" "$out/libs"
 IFS=. read -r a b c <<< "$ver"
 # The package changes, the classes don't: every relative name (".MainActivity") is spelled out first. aapt's own renaming
 # misses activity-alias targetActivity, and Android then refuses the whole APK ("problem parsing the package").
-python3 - "$app/AndroidManifest.xml" "$out/AndroidManifest.xml" $pkg "$ver" $((a * 10000 + b * 100 + c)) << 'PY'
+python3 - "$app/AndroidManifest.xml" "$out/AndroidManifest.xml" $pkg "$ver" $((a * 10000 + b * 100 + c)) "${LYRICDOCK_TEST_FULL:-}" << 'PY'
 import re, sys
-src, dst, pkg, ver, code = sys.argv[1:]
+src, dst, pkg, ver, code, whole = sys.argv[1:]
 s = open(src).read()
 s = re.sub(r'(android:(?:name|targetActivity)=")\.', r'\1com.you.lyricdock.', s)
 s = s.replace('android:label="LyricDock', 'android:label="LyricDock Test')
 s = s.replace('<manifest ', f'<manifest package="{pkg}" android:versionCode="{code}" android:versionName="{ver}" ', 1)
+if not whole:
+    s, n = re.subn(r'<service\s+android:name="com\.you\.lyricdock\.PlayerWatch".*?</service>', '', s, flags=re.S)
+    assert n == 1, 'PlayerWatch not found in the manifest'
 open(dst, 'w').write(s)
 PY
 aapt package -f -m -J "$out/gen" --custom-package com.you.lyricdock -M "$out/AndroidManifest.xml" -S "$app/res" \

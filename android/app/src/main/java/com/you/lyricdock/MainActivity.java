@@ -218,6 +218,11 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
     }
 
     @JavascriptInterface
+    public boolean phoneCan() {
+        return PlayerWatch.here(this);
+    }
+
+    @JavascriptInterface
     public boolean phoneAccess() {
         return PlayerWatch.allowed(this);
     }

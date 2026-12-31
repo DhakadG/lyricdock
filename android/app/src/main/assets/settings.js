@@ -1004,7 +1004,7 @@ const Settings = (() => {
         ['bridge', 'Desktop (Spicetify)'],
         ['web', 'Spotify account'],
         ['pc', 'Apps on my PC (Helper)'],
-        ...(app ? [['phone', 'Any app on this phone']] : []),
+        ...(app && window.Dock?.phoneCan?.() !== false ? [['phone', 'Any app on this phone']] : []),
         ['listen', 'Listen (name it by sound)'],
       ],
       help:
@@ -1068,13 +1068,15 @@ const Settings = (() => {
     {
       label: 'Android Auto',
       type: 'info',
-      when: () => app && !!window.Phone?.available(),
+      when: () => app && typeof window.Dock?.phoneAccess === 'function',
       value: () =>
         window.Phone?.allowed()
           ? 'Ready - open LyricDock from the car screen'
           : window.Web?.loggedIn()
-            ? 'Ready with your Spotify account - allow Music from other apps for exact timing'
-            : 'Allow Music from other apps, or sign in to Spotify, first',
+            ? `Ready with your Spotify account${window.Phone?.available() ? ' - allow Music from other apps for exact timing' : ''}`
+            : window.Phone?.available()
+              ? 'Allow Music from other apps, or sign in to Spotify, first'
+              : 'Sign in to Spotify first',
       help: "LyricDock on your car's screen: the line being sung in the player, the whole song in the Lyrics tab (tap a line to jump to it), what's up next, your playlists, and lyrics settings. Google allows no moving text while driving, so the lines change instead of animating. The app isn't from the Play Store, so Android Auto hides it until you allow that once: Android Auto settings → tap Version and permission info 10 times → ⋮ → Developer settings → Unknown sources. Then add it under Customize launcher.",
     },
     // Signing in goes through the setup screen: the dashboard link, the redirect URI and the errors live there.

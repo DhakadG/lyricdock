@@ -41,6 +41,17 @@ public class PlayerWatch extends NotificationListenerService
     private boolean sentArt, sentDur;
     private int artN;
 
+    // Whether this build can ask for notification access at all: the side-by-side beta leaves this service out, because Play
+    // Protect refuses downloaded APKs that declare it (scripts/build-test-apk.sh).
+    static boolean here(Context c) {
+        try {
+            c.getPackageManager().getServiceInfo(new ComponentName(c, PlayerWatch.class), 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     // Whether the user has switched notification access on for LyricDock.
     static boolean allowed(Context c) {
         String s =

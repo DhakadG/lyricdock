@@ -54,6 +54,11 @@ for p in parts:
         bad.append(f'{n} has an intent filter but no android:exported (refused from Android 12 on)')
 if not parts:
     bad.append('no components read from the manifest')
+# Not a fault in the APK, but downloaded ones are refused for it ("App blocked to protect your device", in some countries):
+# https://developers.google.com/android/play-protect/warning-dev-guidance
+for s in ('BIND_NOTIFICATION_LISTENER_SERVICE', 'BIND_ACCESSIBILITY_SERVICE', 'READ_SMS', 'RECEIVE_SMS'):
+    if any(f'"android.permission.{s}"' in l for l in tree):
+        print(f'note {pkg} declares {s}: Play Protect may block it when installed from a browser or file manager')
 for b in bad:
     print('BAD ', b)
 if not bad:

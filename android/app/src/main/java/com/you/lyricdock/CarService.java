@@ -408,7 +408,12 @@ public class CarService extends MediaBrowserService implements Runnable {
     private void lyricRows(List<MediaBrowser.MediaItem> r) {
         if (song == null) {
             if (!PlayerWatch.allowed(this) && !SpotifyApi.signedIn(this))
-                r.add(note("Finish setting up on your phone", "LyricDock, Settings, Music, Music from other apps. Only when parked."));
+                r.add(
+                        note(
+                                "Finish setting up on your phone",
+                                "LyricDock, Settings, Music, "
+                                        + (PlayerWatch.here(this) ? "Music from other apps" : "Spotify account")
+                                        + ". Only when parked."));
             else r.add(note("Nothing is playing", "Start a song in Spotify or another music app"));
             return;
         }
