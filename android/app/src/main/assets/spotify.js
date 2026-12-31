@@ -28,20 +28,21 @@ const Web = (() => {
   } catch (e) {}
   // Android: the car (SpotifyApi.java) uses the same sign-in while this page isn't running. Spotify replaces the refresh
   // token on each use, so one refreshed over there comes back here before this copy is used or saved again.
+  // Not when this page has since moved to another account (sync.js): that one's sign-in would be lost.
   const takeBack = () => {
     let t = null;
     try {
       t = JSON.parse(window.Dock?.spotifyTake?.() || 'null');
     } catch (e) {}
-    if (!t?.refresh || !tok.refresh || t.cid !== tok.cid) return false;
+    if (!t?.refresh || !tok.refresh || t.cid !== tok.cid || (t.uid && tok.uid && t.uid !== tok.uid)) return false;
     tok = { ...tok, refresh: t.refresh, access: t.access, exp: t.exp };
     return true;
   };
   // own: this page just got it from Spotify; otherwise a newer one from the car stays (SpotifyApi.keep).
   const share = own => {
-    const { refresh, cid, access, exp } = tok;
+    const { refresh, cid, access, exp, uid } = tok;
     try {
-      window.Dock?.spotifyKeep?.(JSON.stringify(refresh ? { refresh, cid, access, exp, own: !!own } : {}));
+      window.Dock?.spotifyKeep?.(JSON.stringify(refresh ? { refresh, cid, access, exp, uid, own: !!own } : {}));
     } catch (e) {}
   };
   const store = own => {
@@ -153,12 +154,23 @@ const Web = (() => {
     return true;
   }
 
+  // A request that never answers would hold up every command after it.
+  const timed = (url, o, ms) => {
+    const c = new AbortController(); // (AbortSignal.timeout needs Chrome 103)
+    setTimeout(() => c.abort(), ms); // the answer's body counts too; once that is read this does nothing
+    return fetch(url, { ...o, signal: c.signal }).catch(() => null);
+  };
+
   async function token(params) {
-    const r = await fetch('https://accounts.spotify.com/api/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(params),
-    }).catch(() => null);
+    const r = await timed(
+      'https://accounts.spotify.com/api/token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(params),
+      },
+      15000,
+    );
     const j = r ? await r.json().catch(() => ({})) : {};
     if (!r?.ok) {
       // Another screen on this LyricDock account used the refresh token (Spotify replaces it on each use): take theirs.
@@ -225,11 +237,15 @@ const Web = (() => {
   async function api(method, path, body) {
     if (Date.now() < backoff || !(await fresh())) return null;
     const t0 = performance.now();
-    const r = await fetch('https://api.spotify.com/v1' + path, {
-      method,
-      headers: { Authorization: 'Bearer ' + tok.access, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-    }).catch(() => null);
+    const r = await timed(
+      'https://api.spotify.com/v1' + path,
+      {
+        method,
+        headers: { Authorization: 'Bearer ' + tok.access, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      },
+      8000,
+    );
     if (!r) return null;
     const rtt = performance.now() - t0;
     if (r.status === 401) {
@@ -383,12 +399,15 @@ const Web = (() => {
   // Spotify runs player requests in no particular order when they overlap: these wait for the one before to be answered.
   const ORDERED = new Set(['next', 'prev', 'seek', 'toggle']);
   let line = Promise.resolve(),
-    inLine = 0;
+    inLine = 0,
+    refused = 0; // a refused command calls off the skips already waiting behind it: they would land anywhere
   const control = (cmd, arg) => {
     if (!ORDERED.has(cmd)) return run(cmd, arg);
     inLine++;
+    const was = refused,
+      skip = cmd === 'next' || cmd === 'prev';
     return (line = line
-      .then(() => run(cmd, arg))
+      .then(() => (skip && was !== refused ? null : run(cmd, arg)))
       .catch(() => {})
       .finally(() => {
         if (!--inLine) kick(250); // one look once the whole burst is through, not at every song it passes
@@ -478,6 +497,7 @@ const Web = (() => {
       window.cloudPing?.('control-fail', `${cmd} ${r.status} ${r.json?.error?.reason || ''}`);
     } else if (failed)
       window.notice?.(`Spotify is rate-limiting this app - try again in ${Math.ceil((backoff - Date.now()) / 1000)} s`);
+    if (failed) refused++;
     if (failed) window.controlFailed?.(); // the screen already showed the change: undo it
     if (failed || !ORDERED.has(cmd)) kick(failed ? 0 : 250);
   }

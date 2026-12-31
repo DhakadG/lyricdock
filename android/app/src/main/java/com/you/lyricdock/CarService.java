@@ -57,7 +57,7 @@ public class CarService extends MediaBrowserService implements Runnable {
     private String queueFor = "", likedFor = "", artFor = "", metaKey = "", stateKey = "", queueKey = "";
     private int pollMiss;
     private long queueAgain, likedAgain;
-    private boolean queueRead;
+    private boolean queueRead, queueKnown; // asked once; answered
     private boolean liked, likedKnown, pollBusy, songDirty = true;
     private CarSong phone;
     private volatile Bitmap webArt;
@@ -177,7 +177,7 @@ public class CarService extends MediaBrowserService implements Runnable {
             notifyChildrenChanged(LYRICS);
             queue = new ArrayList<MediaDescription>();
             queueFor = likedFor = queueKey = "";
-            likedKnown = queueRead = false;
+            likedKnown = queueRead = queueKnown = false;
             session.setQueue(null);
             notifyChildrenChanged(QUEUE);
         }
@@ -286,8 +286,7 @@ public class CarService extends MediaBrowserService implements Runnable {
     void cmd(String c, long arg) {
         CarSong s = song;
         if (s != null && !s.web) {
-            if (("play".equals(c) && s.playing) || ("pause".equals(c) && !s.playing)) return;
-            PlayerWatch.cmd("play".equals(c) || "pause".equals(c) ? "toggle" : c, arg);
+            PlayerWatch.cmd(c, arg);
             return; // its answer comes through PlayerWatch
         }
         if (s != null) { // the account answers in a second or so: show it now
@@ -385,6 +384,8 @@ public class CarService extends MediaBrowserService implements Runnable {
         else if (QUEUE.equals(parent)) {
             for (MediaDescription d : queue) r.add(new MediaBrowser.MediaItem(d, MediaBrowser.MediaItem.FLAG_PLAYABLE));
             if (r.isEmpty() && song != null && !queueRead) r.add(note("Looking for the queue", null));
+            else if (r.isEmpty() && song != null && !queueKnown && SpotifyApi.signedIn(this))
+                r.add(note("The queue isn't available right now", "Trying again shortly."));
             else if (r.isEmpty() && SpotifyApi.signedIn(this)) r.add(note("Nothing in the queue", null));
             else if (r.isEmpty()) r.add(note("The queue isn't known", "Sign in to Spotify in LyricDock to see it. Only when parked."));
         } else if (SETTINGS.equals(parent)) settingRows(r);
@@ -507,9 +508,11 @@ public class CarService extends MediaBrowserService implements Runnable {
         queueAgain = SystemClock.elapsedRealtime() + (l == null ? 15000 : 30000);
         StringBuilder k = new StringBuilder("=");
         for (int i = 0; l != null && i < l.size(); i++)
-            k.append(l.get(i).getMediaId()).append(' ').append(l.get(i).getTitle()).append('\n');
-        boolean first = !queueRead;
+            k.append(l.get(i).getMediaId()).append(' ').append(l.get(i).getTitle()).append(' ')
+                    .append(l.get(i).getSubtitle()).append(' ').append(l.get(i).getIconUri()).append('\n');
+        boolean first = !queueRead || (l != null && !queueKnown);
         queueRead = true;
+        if (l != null) queueKnown = true;
         if (l == null || k.toString().equals(queueKey)) {
             if (first) notifyChildrenChanged(QUEUE);
             return;

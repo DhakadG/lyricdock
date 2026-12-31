@@ -31,6 +31,7 @@ let failed = 0;
       order: [...Array(26).keys()],
       busy: 0,
       overlap: 0,
+      muted: 0,
     };
     const lag = opt.lag ?? 700;
     const move = k => {
@@ -96,7 +97,7 @@ let failed = 0;
       }
       // mute: it names the first song on the way, then says nothing for a while (a tunnel)
       if (opt.mute && pth === '/me/player') {
-        if (s.quiet && Date.now() < s.quiet) return r.abort();
+        if (s.quiet && Date.now() < s.quiet) return (s.muted++, r.abort());
         if (s.seen === 6 && !s.quiet) s.quiet = Date.now() + opt.mute;
       }
       if (pth === '/me/player')
@@ -172,6 +173,7 @@ let failed = 0;
     const good =
       r.shown === opt.want &&
       sp === opt.want &&
+      (!opt.mute || s.muted > 0) && // the outage did happen
       (!opt.next || r.next[0] === opt.next) &&
       (!opt.calls || s.calls.join(',') === opt.calls);
     if (!good) failed++;

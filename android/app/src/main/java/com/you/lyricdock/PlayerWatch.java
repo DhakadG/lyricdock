@@ -127,7 +127,9 @@ public class PlayerWatch extends NotificationListenerService
         if ("toggle".equals(c)) {
             if (playing(m)) t.pause();
             else t.play();
-        } else if ("next".equals(c)) t.skipToNext();
+        } else if ("play".equals(c)) t.play();
+        else if ("pause".equals(c)) t.pause();
+        else if ("next".equals(c)) t.skipToNext();
         else if ("prev".equals(c)) t.skipToPrevious();
         else if ("seek".equals(c)) t.seekTo(Math.max(0, arg));
         else if ("skipTo".equals(c)) t.skipToQueueItem(arg);
