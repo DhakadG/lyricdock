@@ -26,7 +26,7 @@ class MediaNotif implements Runnable {
     static final String CHANNEL = "playback";
     static final int ID = 7;
     static MediaSession session;
-    private static String lastArtUrl = "", shown = "";
+    private static String lastArtUrl = "";
     private static Bitmap lastArt;
     private static android.os.Handler h;
     private static MediaNotif latest;
@@ -35,6 +35,7 @@ class MediaNotif implements Runnable {
     private final int mode;
     private final long delay;
     private String title, artist;
+    private volatile String shown = "";
     private final String art;
     private final boolean playing;
 
@@ -56,7 +57,14 @@ class MediaNotif implements Runnable {
         }
         if (latest != null) h.removeCallbacks(latest);
         latest = new MediaNotif(app, song, mode, delay);
-        shown = "";
+        h.post(latest);
+    }
+
+    // Lyrics for song id arrived (paused, nothing else would look again), or null: the car took or gave back the session.
+    static synchronized void again(String id) {
+        if (latest == null || (id != null && !id.equals(latest.song.id))) return;
+        if (id == null) latest.shown = "";
+        h.removeCallbacks(latest);
         h.post(latest);
     }
 
@@ -69,13 +77,18 @@ class MediaNotif implements Runnable {
             title = t.top;
             artist = t.under;
             String key = title + '\n' + artist;
-            if (!key.equals(shown)) show();
-            shown = key;
+            if (!key.equals(shown)) {
+                shown = key;
+                show();
+            }
         } catch (Exception ignored) {
+            shown = "";
         } // a notification must never take the app down
         synchronized (MediaNotif.class) {
-            if (latest == this && playing && mode != CarText.OFF && !song.title.isEmpty())
+            if (latest == this && playing && mode != CarText.OFF && !song.title.isEmpty()) {
+                h.removeCallbacks(this);
                 h.postDelayed(this, next);
+            }
         }
     }
 

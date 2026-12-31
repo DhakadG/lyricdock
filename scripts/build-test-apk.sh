@@ -32,14 +32,16 @@ open(dst, 'w').write(s)
 PY
 aapt package -f -m -J "$out/gen" --custom-package com.you.lyricdock -M "$out/AndroidManifest.xml" -S "$app/res" \
   -A "$app/assets" -I "$tools/android.jar" --min-sdk-version 26 --target-sdk-version 34 -F "$out/base.apk"
+mapfile -d '' -t src < <(find "$app/java" "$out/gen" -name '*.java' -print0)
 javac -nowarn -g -source 8 -target 8 -cp "$tools/android.jar:$tools/websocket.jar:$tools/slf4j.jar" \
-  -d "$out/classes" $(find "$app/java" "$out/gen" -name '*.java')
+  -d "$out/classes" "${src[@]}"
 for l in websocket slf4j; do
   cp "$tools/$l.jar" "$out/libs/$l.jar"
   zip -qd "$out/libs/$l.jar" module-info.class 'META-INF/versions/*' || true
 done
+mapfile -d '' -t classes < <(find "$out/classes" -name '*.class' -print0)
 java -cp "$tools/r8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$tools/android.jar" --lib "$jdk" --output "$out" \
-  $(find "$out/classes" -name '*.class') "$out"/libs/*.jar
+  "${classes[@]}" "$out"/libs/*.jar
 (cd "$out" && zip -q base.apk classes.dex)
 zipalign -f -p 4 "$out/base.apk" "$out/aligned.apk"
 [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias test \

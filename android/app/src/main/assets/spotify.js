@@ -37,21 +37,22 @@ const Web = (() => {
     tok = { ...tok, refresh: t.refresh, access: t.access, exp: t.exp };
     return true;
   };
-  const share = () => {
+  // own: this page just got it from Spotify; otherwise a newer one from the car stays (SpotifyApi.keep).
+  const share = own => {
     const { refresh, cid, access, exp } = tok;
     try {
-      window.Dock?.spotifyKeep?.(JSON.stringify(refresh ? { refresh, cid, access, exp } : {}));
+      window.Dock?.spotifyKeep?.(JSON.stringify(refresh ? { refresh, cid, access, exp, own: !!own } : {}));
     } catch (e) {}
   };
-  const store = () => {
+  const store = own => {
     try {
       localStorage.setItem(KEY, JSON.stringify(tok));
     } catch (e) {}
-    share();
+    share(own);
   };
   const save = own => {
     if (!own) takeBack();
-    store();
+    store(own);
     window.Sync?.push();
   };
   if (tok.refresh) takeBack() ? save() : share(); // a new refresh token goes to the account (sync.js)

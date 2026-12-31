@@ -33,10 +33,14 @@ final class SpotifyApi {
         return !token(c).optString("refresh").isEmpty();
     }
 
-    // From the page: {refresh, cid, access, exp}; {} = signed out.
+    // From the page: {refresh, cid, access, exp, own}; {} = signed out. own: it just got it from Spotify. Without that, its
+    // copy may be older than one refreshed here meanwhile, which then stays until the page takes it.
     static synchronized void keep(Context c, String json) {
         try {
             JSONObject o = new JSONObject(json);
+            boolean own = o.optBoolean("own");
+            if (!own && !o.optString("refresh").isEmpty() && token(c).optBoolean("mine")) return;
+            o.remove("own");
             o.remove("mine");
             prefs(c).edit().putString(KEY, o.toString()).apply();
         } catch (Exception ignored) {

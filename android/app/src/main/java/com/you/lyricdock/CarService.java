@@ -54,8 +54,10 @@ public class CarService extends MediaBrowserService implements Runnable {
     private volatile long pollAt;
     private List<CarLine> lines;
     private List<MediaDescription> queue = new ArrayList<MediaDescription>();
-    private String queueFor = "", likedFor = "", artFor = "", metaKey = "", stateKey = "";
+    private String queueFor = "", likedFor = "", artFor = "", metaKey = "", stateKey = "", queueKey = "";
     private int pollMiss;
+    private long queueAgain, likedAgain;
+    private boolean queueRead;
     private boolean liked, likedKnown, pollBusy, songDirty = true;
     private CarSong phone;
     private volatile Bitmap webArt;
@@ -93,6 +95,7 @@ public class CarService extends MediaBrowserService implements Runnable {
         netThread.quit();
         if (session != null) session.release();
         session = null;
+        MediaNotif.again(null);
         super.onDestroy();
     }
 
@@ -108,6 +111,7 @@ public class CarService extends MediaBrowserService implements Runnable {
             session.setCallback(new CarCb(this), h);
             session.setActive(true);
             poke(true);
+            MediaNotif.again(null);
             h.post(new CarOp(this, CarOp.TOKEN, null, 0)); // after this returns: the connection waits for it
         }
         Bundle x = new Bundle();
@@ -127,7 +131,8 @@ public class CarService extends MediaBrowserService implements Runnable {
         if (uid == Process.SYSTEM_UID) return true;
         String[] own = getPackageManager().getPackagesForUid(uid);
         if (own == null || !java.util.Arrays.asList(own).contains(pkg)) return false;
-        if (GEARHEAD.equals(pkg)) return true;
+        // Part of the system since Android 10, an app from the Play Store before.
+        if (GEARHEAD.equals(pkg) && android.os.Build.VERSION.SDK_INT < 29) return true;
         try {
             int f = getPackageManager().getApplicationInfo(pkg, 0).flags;
             return (f & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
@@ -156,7 +161,11 @@ public class CarService extends MediaBrowserService implements Runnable {
         }
         long now = SystemClock.elapsedRealtime();
         if (phone != null && phone.playing) web = null; // an old answer must not take over at the next pause
-        CarSong w = web, s = phone != null && (w == null || !w.playing || w.id.equals(phone.id)) ? phone : w;
+        // The account's song keeps the screen when it is paused: a player left paused on this phone would take over, and the
+        // next Play would go to it.
+        CarSong w = web, was = song;
+        boolean account = w != null && (w.playing || (was != null && was.web));
+        CarSong s = phone != null && (!account || w.id.equals(phone.id)) ? phone : w;
         if ((phone == null || !phone.playing) && !pollBusy && now >= pollAt && SpotifyApi.signedIn(this)) {
             pollBusy = true;
             net.post(new CarOp(this, CarOp.POLL, null, 0));
@@ -167,8 +176,10 @@ public class CarService extends MediaBrowserService implements Runnable {
             lines = null;
             notifyChildrenChanged(LYRICS);
             queue = new ArrayList<MediaDescription>();
-            queueFor = likedFor = "";
-            likedKnown = false;
+            queueFor = likedFor = queueKey = "";
+            likedKnown = queueRead = false;
+            session.setQueue(null);
+            notifyChildrenChanged(QUEUE);
         }
         long wait = 1000;
         if (s != null) {
@@ -177,15 +188,21 @@ public class CarService extends MediaBrowserService implements Runnable {
                 lines = l;
                 notifyChildrenChanged(LYRICS);
             }
-            if (!queueFor.equals(s.id)) {
+            if (!queueFor.equals(s.id) || (s.playing && now >= queueAgain)) { // again: songs get queued, signals come back
                 queueFor = s.id;
+                queueAgain = now + 60000; // (setQueue says when)
                 net.removeCallbacksAndMessages(QUEUE);
                 net.postAtTime(new CarOp(this, CarOp.QUEUE, s.id, 0), QUEUE, SystemClock.uptimeMillis() + 900);
             }
             String sp = s.spotifyId();
             if (!likedFor.equals(sp)) {
                 likedFor = sp;
-                if (!sp.isEmpty() && SpotifyApi.signedIn(this)) net.post(new CarOp(this, CarOp.LIKED, sp, 0));
+                likedKnown = false;
+                likedAgain = 0;
+            }
+            if (!likedKnown && !sp.isEmpty() && now >= likedAgain) {
+                likedAgain = now + 15000;
+                if (SpotifyApi.signedIn(this)) net.post(new CarOp(this, CarOp.LIKED, sp, 0));
             }
             if (s.web && !artFor.equals(s.artUrl)) {
                 artFor = s.artUrl;
@@ -367,7 +384,9 @@ public class CarService extends MediaBrowserService implements Runnable {
         } else if (LYRICS.equals(parent)) lyricRows(r);
         else if (QUEUE.equals(parent)) {
             for (MediaDescription d : queue) r.add(new MediaBrowser.MediaItem(d, MediaBrowser.MediaItem.FLAG_PLAYABLE));
-            if (r.isEmpty()) r.add(note("The queue isn't known", "Sign in to Spotify in LyricDock to see it. Only when parked."));
+            if (r.isEmpty() && song != null && !queueRead) r.add(note("Looking for the queue", null));
+            else if (r.isEmpty() && SpotifyApi.signedIn(this)) r.add(note("Nothing in the queue", null));
+            else if (r.isEmpty()) r.add(note("The queue isn't known", "Sign in to Spotify in LyricDock to see it. Only when parked."));
         } else if (SETTINGS.equals(parent)) settingRows(r);
         else if (LIBRARY.equals(parent) && SpotifyApi.signedIn(this)) {
             CarOp o = new CarOp(this, CarOp.LIBRARY, null, 0);
@@ -443,7 +462,8 @@ public class CarService extends MediaBrowserService implements Runnable {
         List<MediaDescription> l = new ArrayList<MediaDescription>();
         List<MediaSession.QueueItem> own = PlayerWatch.queue();
         CarSong s = song;
-        if (own != null && s != null && !s.web)
+        boolean account = s != null && !s.spotifyId().isEmpty() && SpotifyApi.signedIn(this);
+        if (own != null && s != null && !s.web && !(own.isEmpty() && account))
             for (MediaSession.QueueItem q : own) {
                 MediaDescription d = q.getDescription();
                 l.add(
@@ -455,7 +475,8 @@ public class CarService extends MediaBrowserService implements Runnable {
                                 .build());
                 if (l.size() >= 20) break;
             }
-        else if (s != null && !s.spotifyId().isEmpty()) {
+        else if (!account) l = null;
+        else {
             JSONArray a = null;
             for (int i = 0; i < 3 && a == null; i++) { // Spotify's queue trails a song change by a moment
                 if (i > 0) SystemClock.sleep(900);
@@ -463,6 +484,7 @@ public class CarService extends MediaBrowserService implements Runnable {
                 JSONObject cur = j == null ? null : j.optJSONObject("currently_playing");
                 if (cur != null && cur.optString("id").equals(id)) a = j.optJSONArray("queue");
             }
+            if (a == null) l = null;
             for (int i = 0; a != null && i < a.length() && l.size() < 20; i++) {
                 JSONObject t = a.optJSONObject(i), al = t == null ? null : t.optJSONObject("album");
                 if (t == null) continue;
@@ -479,8 +501,20 @@ public class CarService extends MediaBrowserService implements Runnable {
         h.post(new CarQueue(this, id, l));
     }
 
+    // l null = no answer: what is there stays, and it is asked again sooner.
     void setQueue(String id, List<MediaDescription> l) {
         if (session == null || song == null || !song.id.equals(id)) return;
+        queueAgain = SystemClock.elapsedRealtime() + (l == null ? 15000 : 30000);
+        StringBuilder k = new StringBuilder("=");
+        for (int i = 0; l != null && i < l.size(); i++)
+            k.append(l.get(i).getMediaId()).append(' ').append(l.get(i).getTitle()).append('\n');
+        boolean first = !queueRead;
+        queueRead = true;
+        if (l == null || k.toString().equals(queueKey)) {
+            if (first) notifyChildrenChanged(QUEUE);
+            return;
+        }
+        queueKey = k.toString();
         queue = l;
         List<MediaSession.QueueItem> q = new ArrayList<MediaSession.QueueItem>();
         for (int i = 0; i < l.size(); i++) q.add(new MediaSession.QueueItem(l.get(i), i));

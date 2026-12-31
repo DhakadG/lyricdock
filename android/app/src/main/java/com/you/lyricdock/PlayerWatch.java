@@ -119,7 +119,7 @@ public class PlayerWatch extends NotificationListenerService
         if (w != null) w.sentKey = null;
     }
 
-    static void cmd(String c, double arg) {
+    static void cmd(String c, long arg) {
         PlayerWatch w = on;
         MediaController m = w == null ? null : w.cur;
         if (m == null) return;
@@ -129,8 +129,8 @@ public class PlayerWatch extends NotificationListenerService
             else t.play();
         } else if ("next".equals(c)) t.skipToNext();
         else if ("prev".equals(c)) t.skipToPrevious();
-        else if ("seek".equals(c)) t.seekTo(Math.max(0, (long) arg));
-        else if ("skipTo".equals(c)) t.skipToQueueItem((long) arg);
+        else if ("seek".equals(c)) t.seekTo(Math.max(0, arg));
+        else if ("skipTo".equals(c)) t.skipToQueueItem(arg);
     }
 
     static void search(String q) {
@@ -147,7 +147,8 @@ public class PlayerWatch extends NotificationListenerService
         return sp.find() ? sp.group(1) : "ph" + Integer.toHexString((pkg + '\n' + title + '\n' + artist).hashCode());
     }
 
-    // The songs after the playing one, when the player shares its queue and lets others jump in it; else null.
+    // The songs after the playing one, when the player shares its queue and lets others jump in it (empty: it
+    // is the last one); else null.
     static List<MediaSession.QueueItem> queue() {
         PlayerWatch w = on;
         MediaController m = w == null ? null : w.cur;
@@ -156,7 +157,7 @@ public class PlayerWatch extends NotificationListenerService
         if (q == null || st == null || (st.getActions() & PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM) == 0) return null;
         for (int i = 0; i < q.size(); i++)
             if (q.get(i).getQueueId() == st.getActiveQueueItemId())
-                return i + 1 < q.size() ? q.subList(i + 1, q.size()) : null;
+                return q.subList(i + 1, q.size());
         return null; // which one plays isn't known: no order to trust
     }
 
@@ -177,7 +178,7 @@ public class PlayerWatch extends NotificationListenerService
                                 .put("title", t)
                                 .put("sub", by)
                                 .put("art", art.startsWith("https://") ? art : "")
-                                .put("qid", q.get(i).getQueueId()));
+                                .put("qid", String.valueOf(q.get(i).getQueueId())));
             }
             return new JSONObject()
                     .put("now", new JSONObject().put("uri", "x:track:" + s.id).put("title", s.title))

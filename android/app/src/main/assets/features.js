@@ -3371,7 +3371,7 @@
     const lockLine = !nativeMedia && S.mediaNotif && S.lockLyric;
     if (!P.id || (!widgets && !lockLine)) return;
     const s = nowState(),
-      key = `${s.id}|${s.playing}|${s.line?.i ?? -1}|${s.accent}`;
+      key = `${s.id}|${s.playing}|${s.line?.i ?? -1}|${s.accent}|${S.lockLine}`;
     if (key === sentKey) return;
     sentKey = key;
     if (widgets) call('nowPlaying', JSON.stringify(s));

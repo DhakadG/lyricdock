@@ -158,12 +158,13 @@ const Phone = (() => {
     available: () => !window.LYRICDOCK_WEB && typeof window.Dock?.phoneAccess === 'function',
     allowed: () => !!call('phoneAccess'),
     openAccess: () => call('openPhoneAccess'),
-    control: (c, arg) => call('phoneCmd', c, +arg || 0),
-    // What the player says comes next: {now, items}, or null when it doesn't share its queue.
+    // (queue ids are 64-bit: they stay text, a number would round them)
+    control: (c, arg) => (c === 'skipTo' ? call('phoneSkip', String(arg)) : call('phoneCmd', c, +arg || 0)),
+    // What the player says comes next: {now, items} (no items: this is the last), or null when it doesn't share its queue.
     queue: () => {
       try {
         const q = JSON.parse(call('phoneQueue') || 'null');
-        return q?.items?.length ? q : null;
+        return Array.isArray(q?.items) ? q : null;
       } catch (e) {
         return null;
       }

@@ -68,13 +68,16 @@ final class CarLyrics implements Runnable {
         }
     }
 
-    private static void keep(String id, List<CarLine> l) {
+    // page: the page's own, which win over the ones looked up here.
+    private static void keep(String id, List<CarLine> l, boolean page) {
         synchronized (found) {
+            if (!page && found.containsKey(id)) return;
             found.remove(id);
             found.put(id, l);
             trim(found);
         }
         CarService.poke(true);
+        MediaNotif.again(id);
     }
 
     // [{t, e, s}] from the page (features.js), for the song it calls id.
@@ -87,7 +90,7 @@ final class CarLyrics implements Runnable {
                 String s = o.optString("s").trim();
                 if (!s.isEmpty()) l.add(new CarLine(o.optLong("t"), o.optLong("e"), s));
             }
-            if (!l.isEmpty()) keep(id, l);
+            if (!l.isEmpty()) keep(id, l, true);
         } catch (Exception ignored) {
         }
     }
@@ -102,11 +105,7 @@ final class CarLyrics implements Runnable {
     @Override
     public void run() {
         try {
-            List<CarLine> l = lookup();
-            synchronized (found) {
-                if (found.containsKey(id)) return; // the page's came first
-            }
-            keep(id, l);
+            keep(id, lookup(), false);
         } catch (Exception offline) { // asked again after RETRY_MS
         }
     }

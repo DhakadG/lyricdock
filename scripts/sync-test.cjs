@@ -39,7 +39,7 @@ let failed = 0;
       s.at = Date.now();
       const c = s.cur;
       setTimeout(() => {
-        s.seen = s.cur;
+        s.seen = c;
       }, lag);
     };
     await p.route(/^https?:/, async r => {
@@ -93,6 +93,11 @@ let failed = 0;
           s.at = Date.now();
         }
         return j(null, 204);
+      }
+      // mute: it names the first song on the way, then says nothing for a while (a tunnel)
+      if (opt.mute && pth === '/me/player') {
+        if (s.quiet && Date.now() < s.quiet) return r.abort();
+        if (s.seen === 6 && !s.quiet) s.quiet = Date.now() + opt.mute;
       }
       if (pth === '/me/player')
         return j({
@@ -164,7 +169,11 @@ let failed = 0;
       lyr: window.__lyr.at(-1),
     }));
     const sp = 'Song ' + String.fromCharCode(65 + s.order[s.cur]);
-    const good = r.shown === opt.want && sp === opt.want && (!opt.next || r.next[0] === opt.next);
+    const good =
+      r.shown === opt.want &&
+      sp === opt.want &&
+      (!opt.next || r.next[0] === opt.next) &&
+      (!opt.calls || s.calls.join(',') === opt.calls);
     if (!good) failed++;
     console.log(
       good ? 'ok  ' : 'FAIL',
@@ -235,6 +244,13 @@ let failed = 0;
     scenario('swipe +2, both dropped: back to what plays', { want: 'Song F', drops: 2, settle: 14000 }, sw(2)),
   );
   jobs.push(() => scenario('swipe +3, slow Spotify', { want: 'Song I', lag: 1500, settle: 9000 }, sw(3)));
+  jobs.push(() =>
+    scenario(
+      'swipe +3, then no signal: no extra skip',
+      { want: 'Song I', mute: 3000, settle: 12000, calls: 'next,next,next' },
+      sw(3),
+    ),
+  );
   await Promise.all(jobs.map(j => j()));
   await b.close();
   process.exit(failed ? 1 : 0);

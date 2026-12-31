@@ -1162,8 +1162,10 @@ let qFetchT = 0,
 const askQueue = () => {
   if (P.source === 'bridge') return send({ type: 'list', which: 'queue' });
   const own = P.source === 'phone' ? Phone.queue() : null; // the player's own list, where it shares one
-  if (own) return onQueue(own);
-  if (P.source === 'web' || (P.source === 'phone' && /^[A-Za-z0-9]{22}$/.test(P.id || '') && Web.loggedIn()))
+  const account =
+    P.source === 'web' || (P.source === 'phone' && /^[A-Za-z0-9]{22}$/.test(P.id || '') && Web.loggedIn());
+  if (own && (own.items.length || !account)) return onQueue(own);
+  if (account)
     Web.list('queue')
       .then(r => onQueue(r))
       .catch(() => {});
@@ -1186,6 +1188,7 @@ window.onQueue = r => {
     return;
   }
   P.upq = [{ ...r.now, uri: r.now?.uri, id: on }, ...r.items].slice(0, 12);
+  if (!r.items.length && !sk && P.next?.for === on) P.next = null; // it was the last one: what was next is gone
   const nb = window.neighbours().next;
   // Something was queued or reordered since the preload: that is the next song now.
   if (!sk && nb[0] && nb[0].id !== P.next?.id)
@@ -1198,7 +1201,8 @@ document.addEventListener('visibilitychange', () => document.hidden || window.re
 // Commands in order, each after the last was answered: Spotify drops a burst of skips sent in the same instant.
 let cmdChain = Promise.resolve(),
   cmdLeft = 0,
-  cmdGen = 0;
+  cmdGen = 0,
+  cmdAt = 0; // when the last one was answered
 const queueCmd = (c, arg) => {
   const gen = cmdGen;
   cmdLeft++;
@@ -1209,7 +1213,10 @@ const queueCmd = (c, arg) => {
       await sleep(170);
     })
     .catch(() => {})
-    .finally(() => cmdLeft--);
+    .finally(() => {
+      cmdLeft--;
+      cmdAt = performance.now();
+    });
 };
 const sendSkips = (n, dir) => {
   for (let i = 0; i < n; i++) queueCmd(dir > 0 ? 'next' : 'prev', dir > 0 ? undefined : { hard: true });
@@ -1291,6 +1298,9 @@ function settleSkip(since, final) {
   if (!final && (s.trackAt || 0) < (sk?.sentAt ?? since))
     return void (sk && now < sk.until && setTimeout(settleSkip, 400, since, false));
   if (cmdLeft || now - (s.trackAt || 0) < 1200) return setTimeout(settleSkip, 400, since, final);
+  // No word since well after the last skip was answered (a tunnel): what it said before is old news. Neither a dropped
+  // skip (one more would overshoot) nor a reason to put the old song back.
+  if ((s.at || 0) < cmdAt + 1500) return setTimeout(settleSkip, 400, since, final);
   if (final && sk?.fixes && now < sk.until) return setTimeout(settleSkip, sk.until - now, since, true);
   // Stopped on a song it should only have passed: Spotify dropped a skip. Send the ones still missing.
   const at = sk?.path ? sk.path.lastIndexOf(t.id) : -1;

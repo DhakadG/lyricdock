@@ -229,7 +229,16 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
 
     @JavascriptInterface
     public void phoneCmd(String c, double arg) {
-        PlayerWatch.cmd(c, arg);
+        PlayerWatch.cmd(c, (long) arg);
+    }
+
+    // To a song in the player's queue. Its id comes as text: a JS number can't hold every long.
+    @JavascriptInterface
+    public void phoneSkip(String qid) {
+        try {
+            PlayerWatch.cmd("skipTo", Long.parseLong(qid));
+        } catch (NumberFormatException ignored) {
+        }
     }
 
     @JavascriptInterface
