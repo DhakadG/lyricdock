@@ -155,8 +155,7 @@ const Phone = (() => {
     } catch (e) {}
   };
   return {
-    available: () =>
-      !window.LYRICDOCK_WEB && typeof window.Dock?.phoneAccess === 'function' && call('phoneCan') !== false,
+    available: () => !window.LYRICDOCK_WEB && typeof window.Dock?.phoneAccess === 'function',
     allowed: () => !!call('phoneAccess'),
     openAccess: () => call('openPhoneAccess'),
     // (queue ids are 64-bit: they stay text, a number would round them)

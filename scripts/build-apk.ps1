@@ -1,7 +1,8 @@
 # Gradle-free APK build: aapt2 + javac + d8 + zipalign + apksigner. No Gradle daemon needed.
 #   ./scripts/build-apk.ps1            development build: debuggable (WebView inspection + the adb link)
 #   ./scripts/build-apk.ps1 -Release   what users get (release.ps1): not debuggable, no adb link
-param([switch]$Release)
+#   -Version 1.8.38            this version instead of extension/version.json's (beta.ps1)
+param([switch]$Release, [string]$Version)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$root\.tools\sdk" }
@@ -38,6 +39,7 @@ New-Item -ItemType Directory "$out\gen", "$out\classes" | Out-Null
 # Package name + version into the manifest. One version for everything: extension/version.json.
 $vj = Get-Content "$root\extension\version.json" -Raw | ConvertFrom-Json
 $ver = if ($vj.beta -and [version]$vj.beta -gt [version]$vj.version) { $vj.beta } else { $vj.version } # a beta build carries the beta version
+if ($Version) { $ver = $Version }
 $parts = $ver.Split('.') | ForEach-Object { [int]$_ }
 $code = $parts[0] * 10000 + $parts[1] * 100 + $parts[2]
 $manifest = (Get-Content "$app\AndroidManifest.xml" -Raw) -replace '<manifest\s', "<manifest package=`"com.you.lyricdock`" android:versionCode=`"$code`" android:versionName=`"$ver`" "
