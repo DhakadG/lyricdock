@@ -16,13 +16,15 @@ Thanks for helping. LyricDock is three small pieces: a Spicetify extension (`ext
 
 ## Building
 
-| What                              | How                                                                                                                                         |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Android app                       | `./scripts/build-apk.ps1` (no Gradle needed; uses `ANDROID_HOME` or `.tools/sdk`). `./scripts/deploy.ps1` builds and installs over USB adb. |
-| Extension (development)           | `./scripts/install-extension.ps1 -Dev` installs `extension/dock-bridge.js` directly (no auto-updates), then `spicetify apply`.              |
-| Helper                            | `cd helper/src-tauri && cargo build --release`                                                                                              |
-| Page preview in a desktop browser | `./scripts/preview.ps1`                                                                                                                     |
-| Formatting                        | `npm install` once, then `npm run format` before committing (Prettier, google-java-format, PSScriptAnalyzer, rustfmt; layout only).         |
+| What                                   | How                                                                                                                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Android app                            | `./scripts/build-apk.ps1` (no Gradle needed; uses `ANDROID_HOME` or `.tools/sdk`). `./scripts/deploy.ps1` builds and installs over USB adb.                          |
+| Side-by-side beta (Linux)              | `scripts/build-test-apk.sh 1.8.35 out.apk` makes "LyricDock Test", installable next to the real app. `scripts/check-apk.py` checks any APK for what Android refuses. |
+| Song changes against a pretend Spotify | `node scripts/sync-test.cjs` (needs Playwright): slow answers, dropped skips, a queue changed elsewhere.                                                             |
+| Extension (development)                | `./scripts/install-extension.ps1 -Dev` installs `extension/dock-bridge.js` directly (no auto-updates), then `spicetify apply`.                                       |
+| Helper                                 | `cd helper/src-tauri && cargo build --release`                                                                                                                       |
+| Page preview in a desktop browser      | `./scripts/preview.ps1`                                                                                                                                              |
+| Formatting                             | `npm install` once, then `npm run format` before committing (Prettier, google-java-format, PSScriptAnalyzer, rustfmt; layout only).                                  |
 
 The Java side uses no inner, anonymous or lambda classes (the Gradle-free `d8` step), so every callback is a small top-level class (`UiOp`, `MediaCb`, …).
 

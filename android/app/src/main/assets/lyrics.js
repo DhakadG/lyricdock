@@ -730,8 +730,22 @@ const Lyrics = (() => {
     };
   }
 
+  // The synced lines as plain text, for the media notification and the car (features.js).
+  const plain = () =>
+    synced
+      ? lines
+          .filter(x => !x.dots)
+          .map(x => ({
+            t: Math.round(x.t),
+            e: Math.round(x.e),
+            s: x.el.textContent.replace(/\s+/g, ' ').trim().slice(0, 160),
+          }))
+          .filter(x => x.s)
+      : [];
+
   return {
     energy,
+    plain,
     build,
     update,
     lineAt,

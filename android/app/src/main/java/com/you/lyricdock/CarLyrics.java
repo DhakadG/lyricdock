@@ -1,0 +1,186 @@
+package com.you.lyricdock;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+// Line-synced lyrics for the car, by song. The page hands over its own while it runs (fromPage: more
+// sources, and in the script the user reads); otherwise LRCLIB is asked here, because in the car the
+// page is usually not running. Same lookup as Lrclib in spotify.js. No inner or anonymous classes (see
+// DockServer).
+final class CarLyrics implements Runnable {
+    private static final int KEEP = 12;
+    private static final long RETRY_MS = 30000; // no connection: ask again (tunnels)
+    private static final LinkedHashMap<String, List<CarLine>> found =
+            new LinkedHashMap<String, List<CarLine>>();
+    private static final LinkedHashMap<String, Long> asked = new LinkedHashMap<String, Long>();
+    private static final Pattern STAMP = Pattern.compile("\\[(\\d+):(\\d+(?:\\.\\d+)?)\\]"),
+            ROW = Pattern.compile("^((?:\\[\\d+:\\d+(?:\\.\\d+)?\\])+)\\s*(.*)");
+
+    private final String id, title, artist, album;
+    private final long dur;
+
+    private CarLyrics(CarSong s) {
+        id = s.id;
+        title = s.title;
+        artist = s.artist;
+        album = s.album;
+        dur = s.dur;
+    }
+
+    // The song's lines; null = not known (yet), empty = there are none. Starts the lookup the first time.
+    static List<CarLine> of(CarSong s) {
+        synchronized (found) {
+            List<CarLine> l = found.get(s.id);
+            if (l != null) return l;
+            Long at = asked.get(s.id);
+            long now = android.os.SystemClock.elapsedRealtime();
+            // (Players name a song a moment before its length, and LRCLIB can't tell same-named songs
+            // apart without it.)
+            if (s.title.isEmpty() || s.dur <= 0 || (at != null && now - at < RETRY_MS)) return null;
+            asked.put(s.id, now);
+            trim(asked);
+        }
+        new Thread(new CarLyrics(s), "car-lyrics").start();
+        return null;
+    }
+
+    // Only what is already here (MediaNotif: the page looks lyrics up itself).
+    static List<CarLine> known(String id) {
+        synchronized (found) {
+            return found.get(id);
+        }
+    }
+
+    private static void trim(LinkedHashMap<String, ?> m) {
+        Iterator<String> it = m.keySet().iterator();
+        while (m.size() > KEEP && it.hasNext()) {
+            it.next();
+            it.remove();
+        }
+    }
+
+    private static void keep(String id, List<CarLine> l) {
+        synchronized (found) {
+            found.remove(id);
+            found.put(id, l);
+            trim(found);
+        }
+        CarService.poke(true);
+    }
+
+    // [{t, e, s}] from the page (features.js), for the song it calls id.
+    static void fromPage(String id, String json) {
+        try {
+            JSONArray a = new JSONArray(json);
+            List<CarLine> l = new ArrayList<CarLine>();
+            for (int i = 0; i < a.length() && i < 600; i++) {
+                JSONObject o = a.getJSONObject(i);
+                String s = o.optString("s").trim();
+                if (!s.isEmpty()) l.add(new CarLine(o.optLong("t"), o.optLong("e"), s));
+            }
+            if (!l.isEmpty()) keep(id, l);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // The line sung at p, or -1 in a gap (a little after a line ends it still counts, like the page's lineAt).
+    static int at(List<CarLine> l, long p) {
+        int i = -1;
+        for (int k = 0; l != null && k < l.size() && l.get(k).t <= p; k++) i = k;
+        return i >= 0 && p < l.get(i).e + 1500 ? i : -1;
+    }
+
+    @Override
+    public void run() {
+        try {
+            List<CarLine> l = lookup();
+            synchronized (found) {
+                if (found.containsKey(id)) return; // the page's came first
+            }
+            keep(id, l);
+        } catch (Exception offline) { // asked again after RETRY_MS
+        }
+    }
+
+    // "Song - Remastered 2011", "Song (feat. X)" -> "Song"
+    static String bare(String s) {
+        String b = s.replaceAll("\\s*[(\\[][^)\\]]*[)\\]]", "").replaceAll("\\s+-\\s+.*$", "").trim();
+        return b.isEmpty() ? s : b;
+    }
+
+    private static String q(String s) throws Exception {
+        return URLEncoder.encode(s, "UTF-8");
+    }
+
+    private List<CarLine> lookup() throws Exception {
+        String first = artist.split(",")[0].trim();
+        String hit =
+                Http.get(
+                        "https://lrclib.net/api/get?track_name=" + q(title) + "&artist_name=" + q(first)
+                                + "&album_name=" + q(album) + "&duration=" + Math.round(dur / 1000.0));
+        List<CarLine> l = hit == null ? null : lrc(synced(new JSONObject(hit)));
+        String[] asks = {title + " " + first, bare(title) + " " + first, bare(title)};
+        for (int i = 0; (l == null || l.isEmpty()) && i < asks.length; i++) {
+            if (i > 0 && asks[i].equals(asks[i - 1])) continue;
+            String r = Http.get("https://lrclib.net/api/search?q=" + q(asks[i]));
+            if (r != null) l = lrc(pick(new JSONArray(r)));
+        }
+        return l == null ? new ArrayList<CarLine>() : l;
+    }
+
+    private static String synced(JSONObject o) {
+        return o.isNull("syncedLyrics") ? "" : o.optString("syncedLyrics");
+    }
+
+    // The synced version closest in length: over 5 s off is another recording.
+    private String pick(JSONArray a) {
+        String best = "";
+        double off = 5;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null || synced(o).isEmpty()) continue;
+            double d = Math.abs(o.optDouble("duration", 0) - dur / 1000.0);
+            if (d < off) {
+                off = d;
+                best = synced(o);
+            }
+        }
+        return best;
+    }
+
+    // A repeated line can carry several times: "[00:12.00][01:30.00]text" is one line at each time.
+    static List<CarLine> lrc(String text) {
+        List<CarLine> all = new ArrayList<CarLine>();
+        for (String row : text.split("\n")) {
+            Matcher m = ROW.matcher(row.trim());
+            if (!m.matches()) continue;
+            Matcher t = STAMP.matcher(m.group(1));
+            while (t.find())
+                all.add(
+                        new CarLine(
+                                Math.round(
+                                        (Integer.parseInt(t.group(1)) * 60
+                                                        + Double.parseDouble(t.group(2)))
+                                                * 1000),
+                                0,
+                                m.group(2).trim()));
+        }
+        Collections.sort(all);
+        List<CarLine> out = new ArrayList<CarLine>();
+        for (int i = 0; i < all.size(); i++) { // an empty line ends the one before it
+            CarLine l = all.get(i);
+            l.e = i + 1 < all.size() ? all.get(i + 1).t : l.t + 5000;
+            if (!l.s.isEmpty()) out.add(l);
+        }
+        return out;
+    }
+}

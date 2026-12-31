@@ -2931,8 +2931,12 @@
   $('volDn').onclick = () => window.volKey(-2); // the speakers step by 10
   $('volUp').onclick = () => window.volKey(2);
   $('vol').addEventListener('input', window.volMuted);
-  window.mediaCmd = c => {
-    if (['toggle', 'next', 'prev'].includes(c)) cmdOf(c);
+  window.mediaCmd = (c, ms) => {
+    if (c === 'seek') return P.dur && seek(Math.min(+ms || 0, P.dur));
+    if (c === 'play' || c === 'pause') return (c === 'play') !== !!P.playing && $('pp').onclick(); // a headset repeats itself
+    if (c === 'toggle') $('pp').onclick();
+    else if (c === 'next') $('next').onclick();
+    else if (c === 'prev') $('prev').onclick();
   };
   window.dockWake = () => {
     lastPlayAt = Date.now();
@@ -3270,6 +3274,7 @@
   })();
   window.Setup = setup;
   let mediaKey = null;
+  const nativeMedia = typeof window.Dock?.mediaSong === 'function';
   function hardware(h) {
     const inNight = S.nightFrom > S.nightTo ? h >= S.nightFrom || h < S.nightTo : h >= S.nightFrom && h < S.nightTo;
     const b = S.bright === 'system' ? -1 : S.bright === 'schedule' && inNight ? S.brightNight : S.brightDay;
@@ -3277,7 +3282,7 @@
       window.__bright = b;
       call('brightness', b);
     }
-    if (S.mediaNotif && S.lockLyric) return; // the lyric loop below owns the notification (the line replaces the artist)
+    if (nativeMedia || (S.mediaNotif && S.lockLyric)) return; // the loop below owns it
     // (+ where Spotify plays: the web shim keeps its audio off while Spotify plays on this iPad / iPhone)
     const mk = S.mediaNotif && P.id ? `${P.id}|${!!P.playing}|${$('title').textContent}|${window.playingOnType()}` : '';
     if (mk !== mediaKey) {
@@ -3290,6 +3295,39 @@
   // ---- Home-screen widgets + lock screen (docs/widgets-plan.md). The shared now-playing state (the same shape an iOS
   // Live Activity will use) goes to Android when the song, play state or sung line changes - and only while a widget
   // is placed or a lock-screen option is on. Throttling and drawing happen natively (NowPlaying.java).
+  // The Android app's media player: told what plays when that changes (a song, play / pause, a seek, a setting) and given the
+  // lyrics once; it steps through the lines itself, also while Android slows this page down (MediaNotif.java).
+  let mediaSent = '',
+    mediaBase = 0,
+    lyrSent = null,
+    lyrKey = '';
+  function nativePlayer() {
+    if (P.id && P.lyrics && (P.lyrics !== lyrSent || lyrKey !== `${P.id}|${S.roman}|${S.hideExplicit}`)) {
+      lyrSent = P.lyrics;
+      lyrKey = `${P.id}|${S.roman}|${S.hideExplicit}`;
+      const l = Lyrics.plain();
+      if (l.length) call('songLyrics', P.id, JSON.stringify(l));
+    }
+    const on = S.mediaNotif && !!P.id,
+      p = pos(),
+      base = P.playing ? performance.now() - p : -p,
+      s = {
+        id: P.id,
+        title: on ? $('title').textContent : '',
+        artist: $('artist').textContent,
+        album: P.album || '',
+        art: P.art || '',
+        playing: !!P.playing,
+        dur: Math.round(P.dur || 0),
+        line: !S.lockLyric ? 0 : S.lockLine === 'under' ? 2 : 1,
+        delay: Math.round(delay()),
+      },
+      key = on ? JSON.stringify(s) : '';
+    if (key === mediaSent && (!on || Math.abs(base - mediaBase) < 700)) return;
+    mediaSent = key;
+    mediaBase = base;
+    call('mediaSong', JSON.stringify({ ...s, pos: Math.round(p) }));
+  }
   let widgets = false,
     sentKey = '',
     overLock = null;
@@ -3329,14 +3367,25 @@
       overLock = lock;
       call('showOverLock', lock);
     }
-    const lockLine = S.mediaNotif && S.lockLyric;
+    if (nativeMedia) nativePlayer();
+    const lockLine = !nativeMedia && S.mediaNotif && S.lockLyric;
     if (!P.id || (!widgets && !lockLine)) return;
     const s = nowState(),
       key = `${s.id}|${s.playing}|${s.line?.i ?? -1}|${s.accent}`;
     if (key === sentKey) return;
     sentKey = key;
     if (widgets) call('nowPlaying', JSON.stringify(s));
-    if (lockLine) call('media', s.title, s.line?.text || s.artist, s.art, s.playing); // lock-screen player: the sung line
+    // lock-screen player: the sung line in its big text with the song under it, or under the song's name
+    if (lockLine) {
+      const big = s.line?.text && S.lockLine !== 'under';
+      call(
+        'media',
+        big ? s.line.text : s.title,
+        big ? [s.title, s.artist].filter(Boolean).join(' · ') : s.line?.text || s.artist,
+        s.art,
+        s.playing,
+      );
+    }
   }, 250);
 
   // ---- release notes: Settings -> Updates -> What's new, and once after the app updated itself.

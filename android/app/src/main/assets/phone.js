@@ -159,6 +159,15 @@ const Phone = (() => {
     allowed: () => !!call('phoneAccess'),
     openAccess: () => call('openPhoneAccess'),
     control: (c, arg) => call('phoneCmd', c, +arg || 0),
+    // What the player says comes next: {now, items}, or null when it doesn't share its queue.
+    queue: () => {
+      try {
+        const q = JSON.parse(call('phoneQueue') || 'null');
+        return q?.items?.length ? q : null;
+      } catch (e) {
+        return null;
+      }
+    },
     app: n.app,
     onMessage: f => {
       n.onMessage(f);

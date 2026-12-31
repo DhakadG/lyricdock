@@ -806,13 +806,13 @@ const Settings = (() => {
       k: 'mediaNotif',
       label: window.LYRICDOCK_WEB ? 'System media controls' : 'Media notification',
       type: 'toggle',
-      def: false,
+      def: app,
       local: true,
       when: () => app || (!!window.LYRICDOCK_WEB && !!navigator.mediaSession && !window.LYRICDOCK_MINI),
       desc: window.LYRICDOCK_WEB
         ? "The song in your computer's media controls and keyboard play / next / previous keys"
         : undefined,
-      help: 'Shows the song with previous / play-pause / next in the notification shade and on the lock screen (normal, non-kiosk use).',
+      help: 'Shows the song with previous / play-pause / next and a seek bar in the notification shade and on the lock screen (normal, non-kiosk use).',
     },
     {
       k: 'lockLyric',
@@ -822,7 +822,20 @@ const Settings = (() => {
       def: true,
       local: true,
       when: s => (app || (!!window.LYRICDOCK_WEB && !window.LYRICDOCK_MINI)) && s.mediaNotif,
-      help: 'The lock screen and notification player show the current lyric line under the song title (instead of the artist), line by line.',
+      help: 'The lock screen and notification player show the line being sung, line by line. Between lines they show the song and artist.',
+    },
+    {
+      k: 'lockLine',
+      label: 'Where the line shows',
+      type: 'choice',
+      def: 'top',
+      local: true,
+      when: s => (app || (!!window.LYRICDOCK_WEB && !window.LYRICDOCK_MINI)) && s.mediaNotif && s.lockLyric,
+      opts: [
+        ['top', 'As the big text'],
+        ['under', 'Under the song name'],
+      ],
+      help: "As the big text: the line on top, the song and artist under it. Under the song name: the line takes the artist's place.",
     },
     {
       k: 'lockShow',
@@ -1051,6 +1064,18 @@ const Settings = (() => {
           ? `On${window.Phone.app() ? ` · ${window.Phone.app()}` : ''}`
           : 'Off - switch LyricDock on under Notification access',
       help: "Android only shows other apps' playing songs to apps with Notification access. LyricDock reads the song, artist, cover and position - never your notifications. Greyed out? Android 13+ blocks it for apps installed outside the Play Store: Settings → Apps → LyricDock → ⋮ → Allow restricted settings, then try again.",
+    },
+    {
+      label: 'Android Auto',
+      type: 'info',
+      when: () => app && !!window.Phone?.available(),
+      value: () =>
+        window.Phone?.allowed()
+          ? 'Ready - open LyricDock from the car screen'
+          : window.Web?.loggedIn()
+            ? 'Ready with your Spotify account - allow Music from other apps for exact timing'
+            : 'Allow Music from other apps, or sign in to Spotify, first',
+      help: "LyricDock on your car's screen: the line being sung in the player, the whole song in the Lyrics tab (tap a line to jump to it), what's up next, your playlists, and lyrics settings. Google allows no moving text while driving, so the lines change instead of animating. The app isn't from the Play Store, so Android Auto hides it until you allow that once: Android Auto settings → tap Version and permission info 10 times → ⋮ → Developer settings → Unknown sources. Then add it under Customize launcher.",
     },
     // Signing in goes through the setup screen: the dashboard link, the redirect URI and the errors live there.
     {
@@ -2006,6 +2031,7 @@ const Settings = (() => {
         '## Notification & lock screen',
         'mediaNotif',
         'lockLyric',
+        'lockLine',
         'lockShow',
         'notices',
       ],

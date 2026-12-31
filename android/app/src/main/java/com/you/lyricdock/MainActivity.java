@@ -422,25 +422,71 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
         runOnUiThread(new UiOp(this, UiOp.WAKE, 0, null));
     }
 
+    // The media notification: {id, title, artist, album, art, playing, pos, dur, line: 0 off / 1 big text / 2 under the
+    // song, delay}; no title = take it away. Sent when any of it changes, not for every lyric line (MediaNotif).
     @JavascriptInterface
-    public void media(String title, String artist, String art, boolean playing) {
+    public void mediaSong(String json) {
+        CarSong s = new CarSong();
+        int line = 0;
+        long delay = 0;
+        try {
+            JSONObject o = new JSONObject(json);
+            s.id = o.optString("id");
+            s.title = o.optString("title");
+            s.artist = o.optString("artist");
+            s.album = o.optString("album");
+            s.artUrl = o.optString("art");
+            s.playing = o.optBoolean("playing");
+            s.pos = o.optLong("pos");
+            s.dur = o.optLong("dur");
+            s.at = android.os.SystemClock.elapsedRealtime();
+            line = o.optInt("line");
+            delay = o.optLong("delay");
+        } catch (Exception e) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 33
-                && title != null
-                && !title.isEmpty()
+                && !s.title.isEmpty()
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                         != PackageManager.PERMISSION_GRANTED
                 && !askedNotif) {
             askedNotif = true;
             requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
         }
-        new Thread(new MediaNotif(this, title, artist, art, playing)).start();
+        MediaNotif.set(this, s, line, delay);
+    }
+
+    // The lyrics on screen ([{t, e, s}]) for the media notification and the car.
+    @JavascriptInterface
+    public void songLyrics(String id, String json) {
+        if (id != null && json != null) CarLyrics.fromPage(id, json);
+    }
+
+    // The Spotify sign-in, shared with the car (SpotifyApi): the page's to it, and one refreshed there back.
+    @JavascriptInterface
+    public void spotifyKeep(String json) {
+        if (json != null) SpotifyApi.keep(this, json);
+    }
+
+    @JavascriptInterface
+    public String spotifyTake() {
+        return SpotifyApi.take(this);
+    }
+
+    @JavascriptInterface
+    public String phoneQueue() {
+        return PlayerWatch.queueJson();
+    }
+
+    void mediaSeek(long ms) {
+        runOnUiThread(new UiOp(this, UiOp.JS, 0, "window.mediaCmd&&mediaCmd('seek'," + Math.max(0, ms) + ")"));
     }
 
     private boolean askedNotif;
 
-    // Notification / lock-screen / headset buttons -> the page. Only the three known commands pass.
+    // Notification / lock-screen / headset buttons -> the page. Only the known commands pass.
     void mediaCmd(String cmd) {
-        if ("toggle".equals(cmd) || "next".equals(cmd) || "prev".equals(cmd))
+        if (cmd != null && cmd.matches("toggle|play|pause|next|prev"))
             runOnUiThread(new UiOp(this, UiOp.JS, 0, "window.mediaCmd&&mediaCmd('" + cmd + "')"));
     }
 

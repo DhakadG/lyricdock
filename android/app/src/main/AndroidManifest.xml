@@ -63,7 +63,7 @@
         <!-- Home screen only in kiosk mode: MainActivity.kiosk() enables this alias (a normal install leaves Home alone). -->
         <activity-alias
       android:name=".Home"
-      android:targetActivity=".MainActivity"
+      android:targetActivity="com.you.lyricdock.MainActivity"
       android:enabled="false"
       android:exported="true"
     >
@@ -84,6 +84,13 @@
     >
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <!-- Android Auto (CarService.java): LyricDock as a media app on the car's screen. -->
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
+        <service android:name=".CarService" android:exported="true" android:label="LyricDock">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
         <!-- Home-screen widgets (NowPlaying.java draws both; they never poll) -->

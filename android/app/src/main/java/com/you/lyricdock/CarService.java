@@ -1,0 +1,618 @@
+package com.you.lyricdock;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.MediaDescription;
+import android.media.MediaMetadata;
+import android.media.browse.MediaBrowser;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.Process;
+import android.os.SystemClock;
+import android.service.media.MediaBrowserService;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+// LyricDock on the car's screen (Android Auto). A media app there gives Android Auto its content and Android Auto draws it:
+// a player (cover, two rows of text, buttons) and lists. Google allows no animation or self-scrolling text while driving,
+// so the lyrics step line by line in the player's text, and the whole song is a list in the Lyrics tab.
+//
+// It works with the phone locked and the app closed: the song comes from the player on this phone (PlayerWatch, needs
+// Notification access), else from the Spotify account (SpotifyApi); the lyrics from the page while it runs, else LRCLIB
+// (CarLyrics). LyricDock plays nothing itself: every button goes on to the player.
+// Everything here runs on the main thread, except what CarOp runs on `net`.
+public class CarService extends MediaBrowserService implements Runnable {
+    static volatile CarService on;
+    private static final String ROOT = "root", LYRICS = "lyrics", QUEUE = "queue", LIBRARY = "library", SETTINGS = "settings";
+    // androidx.media.utils.MediaConstants (this app has no androidx): how lists look, and headings in them
+    private static final String STYLE_PLAYABLE = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT",
+            STYLE_BROWSABLE = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT",
+            GROUP = "android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT";
+    private static final int LIST = 1;
+    private static final String GEARHEAD = "com.google.android.projection.gearhead";
+
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private Handler net;
+    private HandlerThread netThread;
+    private MediaSession session;
+    private SharedPreferences prefs;
+
+    private volatile CarSong song;
+    private volatile CarSong web;
+    private volatile long pollAt;
+    private List<CarLine> lines;
+    private List<MediaDescription> queue = new ArrayList<MediaDescription>();
+    private String queueFor = "", likedFor = "", artFor = "", metaKey = "", stateKey = "";
+    private int pollMiss;
+    private boolean liked, likedKnown, pollBusy, songDirty = true;
+    private CarSong phone;
+    private volatile Bitmap webArt;
+    private long basePos, baseAt, errorUntil;
+    private String error;
+
+    // Something changed (a player's state, lyrics arrived): look again now. phoneToo: also re-read the phone's player.
+    static void poke(boolean phoneToo) {
+        CarService c = on;
+        if (c == null) return;
+        if (phoneToo) c.songDirty = true;
+        c.h.removeCallbacks(c);
+        c.h.post(c);
+    }
+
+    static MediaSession.Token token() {
+        CarService c = on;
+        MediaSession s = c == null ? null : c.session;
+        return s == null ? null : s.getSessionToken();
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        prefs = getSharedPreferences("car", Context.MODE_PRIVATE);
+        netThread = new HandlerThread("car-net");
+        netThread.start();
+        net = new Handler(netThread.getLooper());
+    }
+
+    @Override
+    public void onDestroy() {
+        if (on == this) on = null;
+        h.removeCallbacksAndMessages(null);
+        netThread.quit();
+        if (session != null) session.release();
+        session = null;
+        super.onDestroy();
+    }
+
+    // Who may look: Android Auto, the system and Google's assistant. Not the Bluetooth service (it opens every media app when
+    // a headset connects, and LyricDock would stand in front of the player that really plays) nor the "resume" card.
+    @Override
+    public BrowserRoot onGetRoot(String pkg, int uid, Bundle hints) {
+        if (hints != null && hints.getBoolean(BrowserRoot.EXTRA_RECENT)) return null;
+        if (!allowed(pkg, uid)) return null;
+        if (session == null) {
+            on = this;
+            session = new MediaSession(this, "LyricDock car");
+            session.setCallback(new CarCb(this), h);
+            session.setActive(true);
+            poke(true);
+            h.post(new CarOp(this, CarOp.TOKEN, null, 0)); // after this returns: the connection waits for it
+        }
+        Bundle x = new Bundle();
+        x.putInt(STYLE_PLAYABLE, LIST);
+        x.putInt(STYLE_BROWSABLE, LIST);
+        return new BrowserRoot(ROOT, x);
+    }
+
+    void giveToken() {
+        if (getSessionToken() == null && session != null) setSessionToken(session.getSessionToken());
+    }
+
+    private boolean allowed(String pkg, int uid) {
+        if (uid == Process.myUid()) return true;
+        if (uid == Process.BLUETOOTH_UID || pkg.startsWith("com.android.bluetooth") || pkg.startsWith("com.google.android.bluetooth"))
+            return false;
+        if (uid == Process.SYSTEM_UID) return true;
+        String[] own = getPackageManager().getPackagesForUid(uid);
+        if (own == null || !java.util.Arrays.asList(own).contains(pkg)) return false;
+        if (GEARHEAD.equals(pkg)) return true;
+        try {
+            int f = getPackageManager().getApplicationInfo(pkg, 0).flags;
+            return (f & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ---- the player
+
+    private int mode() {
+        return prefs.getInt("line", CarText.TOP);
+    }
+
+    private long delay() {
+        return prefs.getInt("delay", 0);
+    }
+
+    @Override
+    public void run() {
+        h.removeCallbacks(this);
+        if (session == null) return;
+        if (songDirty) {
+            songDirty = false;
+            phone = PlayerWatch.song();
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (phone != null && phone.playing) web = null; // an old answer must not take over at the next pause
+        CarSong w = web, s = phone != null && (w == null || !w.playing || w.id.equals(phone.id)) ? phone : w;
+        if ((phone == null || !phone.playing) && !pollBusy && now >= pollAt && SpotifyApi.signedIn(this)) {
+            pollBusy = true;
+            net.post(new CarOp(this, CarOp.POLL, null, 0));
+        }
+        boolean changed = s != null && (song == null || !song.id.equals(s.id));
+        song = s;
+        if (changed) {
+            lines = null;
+            notifyChildrenChanged(LYRICS);
+            queue = new ArrayList<MediaDescription>();
+            queueFor = likedFor = "";
+            likedKnown = false;
+        }
+        long wait = 1000;
+        if (s != null) {
+            List<CarLine> l = CarLyrics.of(s);
+            if (l != lines) {
+                lines = l;
+                notifyChildrenChanged(LYRICS);
+            }
+            if (!queueFor.equals(s.id)) {
+                queueFor = s.id;
+                net.removeCallbacksAndMessages(QUEUE);
+                net.postAtTime(new CarOp(this, CarOp.QUEUE, s.id, 0), QUEUE, SystemClock.uptimeMillis() + 900);
+            }
+            String sp = s.spotifyId();
+            if (!likedFor.equals(sp)) {
+                likedFor = sp;
+                if (!sp.isEmpty() && SpotifyApi.signedIn(this)) net.post(new CarOp(this, CarOp.LIKED, sp, 0));
+            }
+            if (s.web && !artFor.equals(s.artUrl)) {
+                artFor = s.artUrl;
+                webArt = null;
+                net.post(new CarOp(this, CarOp.ART, s.artUrl, 0));
+            }
+            CarText t = CarText.of(s, l, mode(), delay());
+            if (s.playing) wait = t.next;
+            metadata(s, t);
+        }
+        state(s, now);
+        h.postDelayed(this, wait);
+    }
+
+    private void metadata(CarSong s, CarText t) {
+        Bitmap art = s.web ? webArt : s.art;
+        String key = s.id + '\n' + t.top + '\n' + t.under + '\n' + s.dur + '\n' + System.identityHashCode(art);
+        if (key.equals(metaKey)) return;
+        metaKey = key;
+        MediaMetadata.Builder b =
+                new MediaMetadata.Builder()
+                        .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, s.id)
+                        .putString(MediaMetadata.METADATA_KEY_TITLE, t.top)
+                        .putString(MediaMetadata.METADATA_KEY_ARTIST, t.under)
+                        .putString(MediaMetadata.METADATA_KEY_ALBUM, s.album)
+                        .putLong(MediaMetadata.METADATA_KEY_DURATION, s.dur);
+        if (art != null) b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
+        session.setMetadata(b.build());
+    }
+
+    private void state(CarSong s, long now) {
+        String err = error != null && now < errorUntil ? error : null;
+        long p = s == null ? 0 : s.now();
+        // The car runs the clock itself: only a jump (a seek, a late correction) is news.
+        long shown = basePos + (s != null && s.playing ? now - baseAt : 0);
+        String key = (s == null ? "-" : s.id + s.playing) + liked + likedKnown + mode() + err;
+        if (key.equals(stateKey) && Math.abs(p - shown) < 1200) return;
+        stateKey = key;
+        basePos = p;
+        baseAt = now;
+        PlaybackState.Builder b =
+                new PlaybackState.Builder()
+                        .setActions(
+                                PlaybackState.ACTION_PLAY
+                                        | PlaybackState.ACTION_PAUSE
+                                        | PlaybackState.ACTION_PLAY_PAUSE
+                                        | PlaybackState.ACTION_STOP
+                                        | PlaybackState.ACTION_SKIP_TO_NEXT
+                                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                                        | PlaybackState.ACTION_SEEK_TO
+                                        | PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM
+                                        | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
+                                        | PlaybackState.ACTION_PLAY_FROM_SEARCH)
+                        .setState(
+                                s == null
+                                        ? PlaybackState.STATE_NONE
+                                        : s.playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                                p,
+                                s != null && s.playing ? s.speed : 0f);
+        if (err != null) b.setErrorMessage(err);
+        if (likedKnown)
+            b.addCustomAction(
+                    "do:like",
+                    liked ? "Remove from Liked Songs" : "Add to Liked Songs",
+                    liked ? R.drawable.car_heart_on : R.drawable.car_heart);
+        b.addCustomAction(
+                "do:line",
+                mode() == CarText.OFF ? "Show lyrics" : "Hide lyrics",
+                mode() == CarText.OFF ? R.drawable.car_lyrics_off : R.drawable.car_lyrics);
+        session.setPlaybackState(b.build());
+    }
+
+    private void fail(String text) {
+        error = text;
+        errorUntil = SystemClock.elapsedRealtime() + 6000;
+        poke(false);
+    }
+
+    // ---- buttons
+
+    void cmd(String c, long arg) {
+        CarSong s = song;
+        if (s != null && !s.web) {
+            if (("play".equals(c) && s.playing) || ("pause".equals(c) && !s.playing)) return;
+            PlayerWatch.cmd("play".equals(c) || "pause".equals(c) ? "toggle" : c, arg);
+            return; // its answer comes through PlayerWatch
+        }
+        if (s != null) { // the account answers in a second or so: show it now
+            CarSong n = copy(s);
+            if ("play".equals(c) || "pause".equals(c)) n.playing = "play".equals(c);
+            else if ("seek".equals(c)) n.pos = arg;
+            web = n;
+            poke(false);
+        }
+        if (SpotifyApi.signedIn(this)) net.post(new CarOp(this, CarOp.CMD, c, arg));
+    }
+
+    private static CarSong copy(CarSong s) {
+        CarSong n = new CarSong();
+        n.id = s.id;
+        n.title = s.title;
+        n.artist = s.artist;
+        n.album = s.album;
+        n.artUrl = s.artUrl;
+        n.dur = s.dur;
+        n.web = s.web;
+        n.playing = s.playing;
+        n.pos = s.now();
+        n.at = SystemClock.elapsedRealtime();
+        return n;
+    }
+
+    void queueItem(long i) {
+        if (i >= 0 && i < queue.size()) picked(queue.get((int) i).getMediaId());
+    }
+
+    void search(String q) {
+        if (q == null || q.trim().isEmpty()) cmd("play", 0); // "play music"
+        else if (SpotifyApi.signedIn(this)) net.post(new CarOp(this, CarOp.SEARCH, q.trim(), 0));
+        else PlayerWatch.search(q.trim());
+    }
+
+    // A row tapped in a list, or one of the player's own buttons.
+    void picked(String id) {
+        if (id == null) return;
+        if (id.startsWith("line:")) cmd("seek", Math.max(0, Long.parseLong(id.substring(5)) + delay()));
+        else if (id.startsWith("q:")) PlayerWatch.cmd("skipTo", Long.parseLong(id.substring(2)));
+        else if (id.startsWith("skip:") || id.startsWith("play:")) net.post(new CarOp(this, CarOp.PLAY, id, 0));
+        else if (id.equals("do:like") && likedKnown) {
+            liked = !liked;
+            net.post(new CarOp(this, CarOp.LIKE, likedFor, liked ? 1 : 0));
+        } else if (id.equals("do:line"))
+            prefs.edit().putInt("line", mode() == CarText.OFF ? prefs.getInt("shown", CarText.TOP) : CarText.OFF).apply();
+        else if (id.equals("set:place")) {
+            int m = prefs.getInt("shown", CarText.TOP) == CarText.TOP ? CarText.UNDER : CarText.TOP;
+            prefs.edit().putInt("shown", m).putInt("line", m).apply();
+        } else if (id.equals("set:earlier") || id.equals("set:later")) {
+            int d = (int) delay() + (id.equals("set:later") ? 250 : -250);
+            prefs.edit().putInt("delay", Math.max(-3000, Math.min(3000, d))).apply();
+        } else if (id.equals("set:reset")) prefs.edit().putInt("delay", 0).apply();
+        if (id.startsWith("set:") || id.equals("do:line")) notifyChildrenChanged(SETTINGS);
+        poke(false);
+    }
+
+    // ---- lists
+
+    private Uri icon(int res) {
+        return Uri.parse("android.resource://" + getPackageName() + "/" + res);
+    }
+
+    private static MediaBrowser.MediaItem row(String id, String title, String sub, Uri icon, String group, int flag) {
+        MediaDescription.Builder d = new MediaDescription.Builder().setMediaId(id).setTitle(title);
+        if (sub != null && !sub.isEmpty()) d.setSubtitle(sub);
+        if (icon != null) d.setIconUri(icon);
+        if (group != null) {
+            Bundle x = new Bundle();
+            x.putString(GROUP, group);
+            d.setExtras(x);
+        }
+        return new MediaBrowser.MediaItem(d.build(), flag);
+    }
+
+    private static MediaBrowser.MediaItem play(String id, String title, String sub, Uri icon, String group) {
+        return row(id, title, sub, icon, group, MediaBrowser.MediaItem.FLAG_PLAYABLE);
+    }
+
+    private MediaBrowser.MediaItem tab(String id, String title, int icon) {
+        return row(id, title, null, icon(icon), null, MediaBrowser.MediaItem.FLAG_BROWSABLE);
+    }
+
+    @Override
+    public void onLoadChildren(String parent, Result<List<MediaBrowser.MediaItem>> result) {
+        List<MediaBrowser.MediaItem> r = new ArrayList<MediaBrowser.MediaItem>();
+        if (ROOT.equals(parent)) {
+            r.add(tab(LYRICS, "Lyrics", R.drawable.car_lyrics));
+            r.add(tab(QUEUE, "Up next", R.drawable.car_queue));
+            r.add(tab(LIBRARY, "Library", R.drawable.car_library));
+            r.add(tab(SETTINGS, "Settings", R.drawable.car_settings));
+        } else if (LYRICS.equals(parent)) lyricRows(r);
+        else if (QUEUE.equals(parent)) {
+            for (MediaDescription d : queue) r.add(new MediaBrowser.MediaItem(d, MediaBrowser.MediaItem.FLAG_PLAYABLE));
+            if (r.isEmpty()) r.add(note("The queue isn't known", "Sign in to Spotify in LyricDock to see it. Only when parked."));
+        } else if (SETTINGS.equals(parent)) settingRows(r);
+        else if (LIBRARY.equals(parent) && SpotifyApi.signedIn(this)) {
+            CarOp o = new CarOp(this, CarOp.LIBRARY, null, 0);
+            o.result = result;
+            result.detach();
+            net.post(o);
+            return;
+        } else if (LIBRARY.equals(parent))
+            r.add(note("Sign in to Spotify in LyricDock", "On your phone: Settings, Music. Only when parked."));
+        result.sendResult(r);
+    }
+
+    // A row that only says something (tapping it does nothing).
+    private static MediaBrowser.MediaItem note(String title, String sub) {
+        return play("note", title, sub, null, null);
+    }
+
+    // From the line being sung on, then the ones before it: lists in a car are cut short, and the rest of the song matters.
+    private void lyricRows(List<MediaBrowser.MediaItem> r) {
+        if (song == null) {
+            if (!PlayerWatch.allowed(this) && !SpotifyApi.signedIn(this))
+                r.add(note("Finish setting up on your phone", "LyricDock, Settings, Music, Music from other apps. Only when parked."));
+            else r.add(note("Nothing is playing", "Start a song in Spotify or another music app"));
+            return;
+        }
+        if (lines == null || lines.isEmpty()) {
+            r.add(note(lines == null ? "Looking for lyrics" : "No synced lyrics for this song", song.title));
+            return;
+        }
+        long p = song.now() - delay();
+        int from = 0;
+        while (from + 1 < lines.size() && lines.get(from + 1).t <= p) from++;
+        for (int i = from; i < lines.size(); i++) r.add(lineRow(lines.get(i), "Tap a line to jump to it"));
+        for (int i = 0; i < from; i++) r.add(lineRow(lines.get(i), "Earlier in the song"));
+    }
+
+    private static MediaBrowser.MediaItem lineRow(CarLine l, String group) {
+        long s = l.t / 1000;
+        return play("line:" + l.t, l.s, String.format(java.util.Locale.US, "%d:%02d", s / 60, s % 60), null, group);
+    }
+
+    private void settingRows(List<MediaBrowser.MediaItem> r) {
+        String g = "Lyrics in the player", t = "Lyrics timing";
+        boolean off = mode() == CarText.OFF, top = prefs.getInt("shown", CarText.TOP) == CarText.TOP;
+        long d = delay();
+        r.add(play("do:line", off ? "Show lyrics" : "Hide lyrics", off ? "Off now" : "On now", null, g));
+        r.add(play("set:place", top ? "Move the line under the song" : "Make the line the big text", top ? "Big text now" : "Under the song now", null, g));
+        String is = d == 0 ? "On time" : String.format(java.util.Locale.US, "%.2f s %s", Math.abs(d) / 1000.0, d > 0 ? "later" : "earlier");
+        r.add(play("set:earlier", "Lyrics earlier", is, null, t));
+        r.add(play("set:later", "Lyrics later", is, null, t));
+        r.add(play("set:reset", "Reset timing", null, null, t));
+    }
+
+    // ---- on the network thread
+
+    void poll() {
+        CarSong s = SpotifyApi.playing(this);
+        CarSong was = web;
+        // One missed answer (a tunnel) keeps the song going; several in a row mean nothing plays.
+        pollMiss = s == null ? pollMiss + 1 : 0;
+        if (s != null || was == null || !was.playing || pollMiss > 5) web = s;
+        pollAt = SystemClock.elapsedRealtime() + (s != null && s.playing ? 3000 : 6000);
+        pollBusy = false;
+        poke(false);
+    }
+
+    private void pollSoon() {
+        pollAt = SystemClock.elapsedRealtime() + 400;
+        h.postDelayed(this, 450);
+    }
+
+    void loadQueue(String id) {
+        List<MediaDescription> l = new ArrayList<MediaDescription>();
+        List<MediaSession.QueueItem> own = PlayerWatch.queue();
+        CarSong s = song;
+        if (own != null && s != null && !s.web)
+            for (MediaSession.QueueItem q : own) {
+                MediaDescription d = q.getDescription();
+                l.add(
+                        new MediaDescription.Builder()
+                                .setMediaId("q:" + q.getQueueId())
+                                .setTitle(d.getTitle())
+                                .setSubtitle(d.getSubtitle())
+                                .setIconUri(d.getIconUri())
+                                .build());
+                if (l.size() >= 20) break;
+            }
+        else if (s != null && !s.spotifyId().isEmpty()) {
+            JSONArray a = null;
+            for (int i = 0; i < 3 && a == null; i++) { // Spotify's queue trails a song change by a moment
+                if (i > 0) SystemClock.sleep(900);
+                JSONObject j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/me/player/queue", null));
+                JSONObject cur = j == null ? null : j.optJSONObject("currently_playing");
+                if (cur != null && cur.optString("id").equals(id)) a = j.optJSONArray("queue");
+            }
+            for (int i = 0; a != null && i < a.length() && l.size() < 20; i++) {
+                JSONObject t = a.optJSONObject(i), al = t == null ? null : t.optJSONObject("album");
+                if (t == null) continue;
+                String art = al == null ? "" : SpotifyApi.image(al.optJSONArray("images"), 100);
+                l.add(
+                        new MediaDescription.Builder()
+                                .setMediaId("skip:" + i + ":" + t.optString("uri"))
+                                .setTitle(t.optString("name"))
+                                .setSubtitle(SpotifyApi.artists(t))
+                                .setIconUri(art.isEmpty() ? null : Uri.parse(art))
+                                .build());
+            }
+        }
+        h.post(new CarQueue(this, id, l));
+    }
+
+    void setQueue(String id, List<MediaDescription> l) {
+        if (session == null || song == null || !song.id.equals(id)) return;
+        queue = l;
+        List<MediaSession.QueueItem> q = new ArrayList<MediaSession.QueueItem>();
+        for (int i = 0; i < l.size(); i++) q.add(new MediaSession.QueueItem(l.get(i), i));
+        session.setQueue(q.isEmpty() ? null : q);
+        session.setQueueTitle("Up next");
+        notifyChildrenChanged(QUEUE);
+    }
+
+    void loadLiked(String id) {
+        Http r = SpotifyApi.call(this, "GET", "/me/library/contains?uris=" + Uri.encode("spotify:track:" + id), null);
+        if (r == null || r.status != 200 || !id.equals(likedFor)) return;
+        liked = r.text.contains("true");
+        likedKnown = true;
+        poke(false);
+    }
+
+    void sendLike(String id, boolean like) {
+        Http r = SpotifyApi.call(this, like ? "PUT" : "DELETE", "/me/library?uris=" + Uri.encode("spotify:track:" + id), null);
+        if (SpotifyApi.ok(r)) return;
+        if (id.equals(likedFor)) liked = !like;
+        fail("Spotify didn't save that");
+    }
+
+    void loadArt(String url) throws Exception {
+        if (!url.startsWith("https://")) return;
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(6000);
+        c.setReadTimeout(10000);
+        byte[] b = Http.bytes(c.getInputStream());
+        if (url.equals(artFor)) webArt = BitmapFactory.decodeByteArray(b, 0, b.length);
+        poke(false);
+    }
+
+    private void answer(Http r) {
+        if (r == null) fail("No connection to Spotify");
+        else if (r.status == 404) fail("Start a song in Spotify first");
+        else if (r.status == 403) fail("Spotify refused that (it needs Premium)");
+        else if (r.status >= 400) fail("Spotify refused that (" + r.status + ")");
+        pollSoon();
+    }
+
+    void sendCmd(String c, long arg) {
+        CarSong s = web;
+        if ("play".equals(c)) answer(SpotifyApi.call(this, "PUT", "/me/player/play", null));
+        else if ("pause".equals(c)) answer(SpotifyApi.call(this, "PUT", "/me/player/pause", null));
+        else if ("next".equals(c)) answer(SpotifyApi.call(this, "POST", "/me/player/next", null));
+        else if ("seek".equals(c)) answer(SpotifyApi.call(this, "PUT", "/me/player/seek?position_ms=" + Math.max(0, arg), null));
+        else if ("prev".equals(c)) // late in a song: its start, like every player
+        answer(
+                    s != null && s.now() > 3000
+                            ? SpotifyApi.call(this, "PUT", "/me/player/seek?position_ms=0", null)
+                            : SpotifyApi.call(this, "POST", "/me/player/previous", null));
+    }
+
+    void sendPlay(String id) throws Exception {
+        if (id.startsWith("skip:")) {
+            // The account can't jump to a song in its queue: skip up to it, by where it is now.
+            String uri = id.substring(id.indexOf(':', 5) + 1);
+            JSONObject j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/me/player/queue", null));
+            JSONArray a = j == null ? null : j.optJSONArray("queue");
+            int at = -1;
+            for (int i = 0; a != null && i < a.length() && at < 0; i++)
+                if (uri.equals(a.optJSONObject(i).optString("uri"))) at = i;
+            if (at < 0) {
+                fail("The queue changed");
+                queueFor = "";
+                return;
+            }
+            Http r = null;
+            for (int i = 0; i <= at; i++) {
+                r = SpotifyApi.call(this, "POST", "/me/player/next", null);
+                if (!SpotifyApi.ok(r)) break;
+                SystemClock.sleep(200);
+            }
+            answer(r);
+            return;
+        }
+        String uri = id.substring(5);
+        JSONObject body = new JSONObject();
+        if ("liked".equals(uri)) {
+            JSONObject j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/me/tracks?limit=50", null));
+            JSONArray a = j == null ? null : j.optJSONArray("items"), uris = new JSONArray();
+            for (int i = 0; a != null && i < a.length(); i++) {
+                JSONObject t = a.optJSONObject(i).optJSONObject("track");
+                if (t != null) uris.put(t.optString("uri"));
+            }
+            if (uris.length() == 0) {
+                fail("Spotify didn't send your Liked Songs");
+                return;
+            }
+            body.put("uris", uris);
+        } else body.put("context_uri", uri);
+        answer(SpotifyApi.play(this, body));
+    }
+
+    void sendSearch(String q) throws Exception {
+        JSONObject j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/search?type=track&limit=1&q=" + Uri.encode(q), null));
+        JSONObject ts = j == null ? null : j.optJSONObject("tracks");
+        JSONArray a = ts == null ? null : ts.optJSONArray("items");
+        JSONObject t = a == null ? null : a.optJSONObject(0), al = t == null ? null : t.optJSONObject("album");
+        if (t == null) {
+            fail("Nothing found for " + q);
+            return;
+        }
+        JSONObject body = new JSONObject();
+        if (al != null) // in its album, so music goes on after it
+            body.put("context_uri", al.optString("uri")).put("offset", new JSONObject().put("uri", t.optString("uri")));
+        else body.put("uris", new JSONArray().put(t.optString("uri")));
+        answer(SpotifyApi.play(this, body));
+    }
+
+    List<MediaBrowser.MediaItem> library() {
+        List<MediaBrowser.MediaItem> r = new ArrayList<MediaBrowser.MediaItem>();
+        JSONObject j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/me/playlists?limit=50", null));
+        JSONArray a = j == null ? null : j.optJSONArray("items");
+        if (a == null) {
+            r.add(note("Spotify isn't answering", "Try again in a moment"));
+            return r;
+        }
+        r.add(play("play:liked", "Liked Songs", "The latest 50", icon(R.drawable.car_heart_on), "Your playlists"));
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject p = a.optJSONObject(i), o = p == null ? null : p.optJSONObject("owner");
+            if (p == null) continue;
+            String art = SpotifyApi.image(p.optJSONArray("images"), 100);
+            r.add(
+                    play(
+                            "play:" + p.optString("uri"),
+                            p.optString("name"),
+                            o == null ? "" : o.optString("display_name"),
+                            art.isEmpty() ? null : Uri.parse(art),
+                            "Your playlists"));
+        }
+        return r;
+    }
+}

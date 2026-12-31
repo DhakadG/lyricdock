@@ -703,8 +703,8 @@ function onPreload(m) {
   if (!m.for || !now || m.for === now) window.afterPreload?.(m);
   // Warm the API cache for the next song too, and keep whichever is better for when it starts.
   if (Lyrics.rank(m.lyrics) < Lyrics.top())
-    for (const ask of [Api.enabled() && Api.get(m.id), Api.find(m)])
-      ask?.then(l => {
+    for (const ask of [Api.get(m.id), Api.find(m)])
+      ask.then(l => {
         m.lyrics = collect(m.id, l) ?? m.lyrics;
       });
 }
@@ -850,6 +850,8 @@ function decideSource() {
   Web.setWanted(S.source === 'web' || (S.source === 'auto' && !(live('bridge') && SRC.bridge.playing)));
   if (want === P.source) return;
   P.source = want;
+  P.upq = []; // the other source's queue
+  window.refreshNeighbours?.(300);
   if (P.shown)
     notice(
       {
@@ -1106,6 +1108,7 @@ const control = (c, arg) =>
             : send({ type: 'cmd', cmd: c, ms: arg, v: arg });
 // Spotify refused a command (spotify.js): drop the optimistic state so its next answer puts the screen back.
 window.controlFailed = () => {
+  cmdGen++;
   P.skip = null;
   P.optimistic = 0;
   P.swipeWait = 0;
@@ -1130,40 +1133,86 @@ window.neighbours = () => {
   // aimed at the same song as the first and the screen changed twice, the second time when Spotify named the real one.
   const sk = P.skip && performance.now() < P.skip.until ? P.skip : null,
     id = sk?.target || P.id;
+  // The queue names the order. One that doesn't have this song in it belongs to another moment: then only the preload counts.
   const q = P.upq,
-    at = q.findIndex(x => idOf(x) === id);
-  const after = (at >= 0 ? q.slice(at + 1) : q).filter(x => idOf(x) !== id && idOf(x) !== P.id);
+    at = q.findIndex(x => idOf(x) === id),
+    known = P.next?.id && P.next.id !== id && (!P.next.for || P.next.for === id) ? P.next : null;
   const next = [];
-  if (P.next?.id && P.next.id !== id && P.next.id !== P.id && (!P.next.for || P.next.for === id)) next.push(P.next);
-  for (const x of after)
-    if (next.length < 3 && !next.some(n => n.id === idOf(x)))
-      next.push({ id: idOf(x), uri: x.uri, title: x.title, artist: x.sub, art: x.big || x.art, dur: x.dur });
+  for (const x of at >= 0 ? q.slice(at + 1) : [])
+    if (next.length < 3 && idOf(x) && idOf(x) !== id && !next.some(n => n.id === idOf(x)))
+      next.push(
+        known?.id === idOf(x)
+          ? { ...known, qid: x.qid }
+          : {
+              id: idOf(x),
+              uri: x.uri,
+              title: x.title,
+              artist: x.sub,
+              art: x.big || x.art,
+              dur: x.dur,
+              qid: x.qid,
+            },
+      );
+  if (!next.length && known) next.push(known);
   return { next, prev: (P.hist || []).slice(0, 3) };
 };
-let qFetchT = 0;
-window.refreshNeighbours = () => {
+// Each source is asked for its own queue (the computer's used to stand in for every source but the account).
+let qFetchT = 0,
+  qTries = 0;
+const askQueue = () => {
+  if (P.source === 'bridge') return send({ type: 'list', which: 'queue' });
+  const own = P.source === 'phone' ? Phone.queue() : null; // the player's own list, where it shares one
+  if (own) return onQueue(own);
+  if (P.source === 'web' || (P.source === 'phone' && /^[A-Za-z0-9]{22}$/.test(P.id || '') && Web.loggedIn()))
+    Web.list('queue')
+      .then(r => onQueue(r))
+      .catch(() => {});
+};
+window.refreshNeighbours = (wait = 900) => {
   clearTimeout(qFetchT);
-  qFetchT = setTimeout(() => {
-    if (!S.swipe) return;
-    if (P.source === 'web')
-      Web.list('queue')
-        .then(r => onQueue(r))
-        .catch(() => {});
-    else send({ type: 'list', which: 'queue' });
-  }, 900);
+  qTries = 0;
+  qFetchT = setTimeout(askQueue, wait);
 };
 window.onQueue = r => {
   if (!r || !Array.isArray(r.items)) return;
-  P.upq = [...(r.now ? [r.now] : []), ...r.items].slice(0, 12);
-  for (const x of window.neighbours().next) art(x.art); // decode now, so a swipe never waits for a cover
+  // A queue read while Spotify was still changing songs is the old song's: ask again instead of believing it.
+  const sk = P.skip && performance.now() < P.skip.until ? P.skip : null,
+    on = sk?.target || P.id;
+  if (r.now && idOf(r.now) !== on && (sk || r.now.title !== P.cur?.title)) {
+    if (qTries++ < 3) {
+      clearTimeout(qFetchT);
+      qFetchT = setTimeout(askQueue, 1200);
+    }
+    return;
+  }
+  P.upq = [{ ...r.now, uri: r.now?.uri, id: on }, ...r.items].slice(0, 12);
+  const nb = window.neighbours().next;
+  // Something was queued or reordered since the preload: that is the next song now.
+  if (!sk && nb[0] && nb[0].id !== P.next?.id)
+    onPreload({ type: 'preload', ...nb[0], album: '', ahead: 1, after: `spotify:track:${on}`, lyrics: null });
+  for (const x of nb) art(x.art); // decode now, so a swipe never waits for a cover
 };
-// Commands in order, spaced: Spotify drops a burst of skips sent in the same instant.
-let cmdChain = Promise.resolve();
-const queueCmd = c => {
-  cmdChain = cmdChain.then(() => {
-    control(c);
-    return sleep(170);
-  });
+// Songs added, removed or shuffled in Spotify while this one plays: look again now and then, and on coming back.
+setInterval(() => P.playing && !document.hidden && !P.skip && window.refreshNeighbours(0), 20000);
+document.addEventListener('visibilitychange', () => document.hidden || window.refreshNeighbours(300));
+// Commands in order, each after the last was answered: Spotify drops a burst of skips sent in the same instant.
+let cmdChain = Promise.resolve(),
+  cmdLeft = 0,
+  cmdGen = 0;
+const queueCmd = (c, arg) => {
+  const gen = cmdGen;
+  cmdLeft++;
+  cmdChain = cmdChain
+    .then(async () => {
+      if (gen !== cmdGen) return; // one before it was refused (controlFailed): the rest would land anywhere
+      await Promise.race([control(c, arg), sleep(4000)]);
+      await sleep(170);
+    })
+    .catch(() => {})
+    .finally(() => cmdLeft--);
+};
+const sendSkips = (n, dir) => {
+  for (let i = 0; i < n; i++) queueCmd(dir > 0 ? 'next' : 'prev', dir > 0 ? undefined : { hard: true });
 };
 window.swipeTo = k => {
   const n = Math.abs(k),
@@ -1171,8 +1220,10 @@ window.swipeTo = k => {
     list = k > 0 ? nb.next : nb.prev,
     t = list[n - 1] || null,
     now = performance.now();
-  // "Previous" more than 3 s into a song only restarts it, so one extra press goes back the first song.
-  for (let i = 0; i < n + (k < 0 && pos() > 3000 ? 1 : 0); i++) queueCmd(k > 0 ? 'next' : 'prev');
+  // A player that shares its queue is sent straight to the song. Otherwise one press per song - and "previous" more than
+  // 3 s into a song only restarts it, so one extra press goes back the first song (the account's does that itself).
+  if (k > 0 && P.source === 'phone' && t?.qid != null) queueCmd('skipTo', t.qid);
+  else sendSkips(n + (k < 0 && P.source !== 'web' && pos() > 3000 ? 1 : 0), k);
   P.dir = Math.sign(k);
   P.dirAt = now;
   P.skipAt = now;
@@ -1188,7 +1239,37 @@ window.swipeTo = k => {
     P.id,
   ]);
   pass.delete(t.id);
-  P.skip = { target: t.id, pass, until: now + 5000, passed: k > 0 ? list.slice(0, n - 1) : [] };
+  // path: every song from the one it left to the one it's going to, to finish the job if Spotify drops a skip on the way.
+  const from = prevSkip?.target || P.id,
+    way = [from, ...list.slice(0, n).map(x => x.id)],
+    path = !prevSkip
+      ? way
+      : prevSkip.path && prevSkip.dir === Math.sign(k)
+        ? [...prevSkip.path, ...way.slice(1)]
+        : null;
+  P.skip = {
+    target: t.id,
+    pass,
+    until: now + 5000,
+    passed: k > 0 ? list.slice(0, n - 1) : [],
+    path,
+    dir: Math.sign(k),
+    fixes: 0,
+  };
+  // Going back: the songs just left are the next ones again.
+  if (k < 0) {
+    const at = P.upq.findIndex(x => idOf(x) === from),
+      left = at >= 0 ? P.upq.slice(at) : P.cur?.id === from ? [{ ...P.cur, sub: P.cur.artist }] : [];
+    P.upq = left.length
+      ? [
+          ...list
+            .slice(0, n)
+            .reverse()
+            .map(x => ({ ...x, sub: x.artist, qid: undefined })),
+          ...left,
+        ].slice(0, 12)
+      : [];
+  }
   P.optimistic = now + 5000;
   P.pos = 0;
   P.at = now;
@@ -1204,8 +1285,22 @@ function settleSkip(since, final) {
   const s = SRC[P.source],
     t = s.track;
   if (!t?.id || t.id === P.id || since !== P.skipAt) return; // a newer skip runs its own checks
-  if (!final && (s.trackAt || 0) < since) return;
-  if (performance.now() - (s.trackAt || 0) < 1200) return setTimeout(settleSkip, 400, since, final);
+  const now = performance.now(),
+    sk = P.skip;
+  // Nothing named since the skip (or since the missing ones were sent again): Spotify is still on its way, look again.
+  if (!final && (s.trackAt || 0) < (sk?.sentAt ?? since))
+    return void (sk && now < sk.until && setTimeout(settleSkip, 400, since, false));
+  if (cmdLeft || now - (s.trackAt || 0) < 1200) return setTimeout(settleSkip, 400, since, final);
+  if (final && sk?.fixes && now < sk.until) return setTimeout(settleSkip, sk.until - now, since, true);
+  // Stopped on a song it should only have passed: Spotify dropped a skip. Send the ones still missing.
+  const at = sk?.path ? sk.path.lastIndexOf(t.id) : -1;
+  if (!final && at > 0 && at < sk.path.length - 1 && sk.fixes < 2 && now < sk.until) {
+    sk.fixes++;
+    sk.sentAt = now;
+    sk.until = P.optimistic = now + 5000;
+    sendSkips(sk.path.length - 1 - at, sk.dir);
+    return setTimeout(settleSkip, 1500, since, false);
+  }
   P.skip = null;
   P.swipeWait = 0;
   onTrack({ ...t });
@@ -1238,6 +1333,7 @@ function jump(k) {
     P.swipeWait = 0;
     return;
   } // nothing known: Spotify's answer animates as usual
+  setTimeout(settleSkip, 1500, P.skipAt);
   change({ ...t, lyrics: t.lyrics ?? pre.get(t.id)?.lyrics ?? null, dir: Math.sign(k) }, false);
 }
 $('prev').onclick = () => (pos() > 3000 ? cmd('prev', -1) : jump(-1)); // late in a song, previous restarts it

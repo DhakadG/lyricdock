@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
+import android.media.session.MediaSession;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.os.Handler;
@@ -71,6 +72,7 @@ public class PlayerWatch extends NotificationListenerService
         for (MediaController c : list) c.unregisterCallback(cb);
         list = new ArrayList<MediaController>();
         cur = null;
+        CarService.poke(true);
     }
 
     @Override
@@ -95,6 +97,7 @@ public class PlayerWatch extends NotificationListenerService
         if (pick == null) pick = list.contains(cur) ? cur : list.isEmpty() ? null : list.get(0);
         if (pick != cur) sentKey = null;
         cur = pick;
+        CarService.poke(true);
         emit();
     }
 
@@ -127,6 +130,85 @@ public class PlayerWatch extends NotificationListenerService
         } else if ("next".equals(c)) t.skipToNext();
         else if ("prev".equals(c)) t.skipToPrevious();
         else if ("seek".equals(c)) t.seekTo(Math.max(0, (long) arg));
+        else if ("skipTo".equals(c)) t.skipToQueueItem((long) arg);
+    }
+
+    static void search(String q) {
+        PlayerWatch w = on;
+        if (w != null && w.cur != null) w.cur.getTransportControls().playFromSearch(q, new android.os.Bundle());
+    }
+
+    private static final java.util.regex.Pattern SPOTIFY =
+            java.util.regex.Pattern.compile("spotify:track:([A-Za-z0-9]{22})");
+
+    // Spotify names the track in the media ID: then lyrics by Spotify ID work too. Others get an id of our own.
+    static String idOf(String pkg, String title, String artist, String mid) {
+        java.util.regex.Matcher sp = SPOTIFY.matcher(mid == null ? "" : mid);
+        return sp.find() ? sp.group(1) : "ph" + Integer.toHexString((pkg + '\n' + title + '\n' + artist).hashCode());
+    }
+
+    // The songs after the playing one, when the player shares its queue and lets others jump in it; else null.
+    static List<MediaSession.QueueItem> queue() {
+        PlayerWatch w = on;
+        MediaController m = w == null ? null : w.cur;
+        PlaybackState st = m == null ? null : m.getPlaybackState();
+        List<MediaSession.QueueItem> q = m == null ? null : m.getQueue();
+        if (q == null || st == null || (st.getActions() & PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM) == 0) return null;
+        for (int i = 0; i < q.size(); i++)
+            if (q.get(i).getQueueId() == st.getActiveQueueItemId())
+                return i + 1 < q.size() ? q.subList(i + 1, q.size()) : null;
+        return null; // which one plays isn't known: no order to trust
+    }
+
+    // The same for the page (phone.js): {now: {title, uri}, items: [{uri, title, sub, art, qid}]}, "" = none.
+    static String queueJson() {
+        try {
+            List<MediaSession.QueueItem> q = queue();
+            CarSong s = q == null ? null : song();
+            if (s == null) return "";
+            org.json.JSONArray a = new org.json.JSONArray();
+            for (int i = 0; i < q.size() && i < 12; i++) {
+                android.media.MediaDescription d = q.get(i).getDescription();
+                String t = String.valueOf(d.getTitle()), by = d.getSubtitle() == null ? "" : d.getSubtitle().toString();
+                String art = d.getIconUri() == null ? "" : d.getIconUri().toString();
+                a.put(
+                        new JSONObject()
+                                .put("uri", "x:track:" + idOf(on.cur.getPackageName(), t, by, d.getMediaId()))
+                                .put("title", t)
+                                .put("sub", by)
+                                .put("art", art.startsWith("https://") ? art : "")
+                                .put("qid", q.get(i).getQueueId()));
+            }
+            return new JSONObject()
+                    .put("now", new JSONObject().put("uri", "x:track:" + s.id).put("title", s.title))
+                    .put("items", a)
+                    .toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    // What plays on this phone, for the car (CarService); null = nothing known.
+    static CarSong song() {
+        PlayerWatch w = on;
+        MediaController c = w == null ? null : w.cur;
+        MediaMetadata md = c == null ? null : c.getMetadata();
+        PlaybackState st = c == null ? null : c.getPlaybackState();
+        if (md == null || st == null) return null;
+        CarSong s = new CarSong();
+        s.title = text(md, MediaMetadata.METADATA_KEY_TITLE, MediaMetadata.METADATA_KEY_DISPLAY_TITLE);
+        s.artist = text(md, MediaMetadata.METADATA_KEY_ARTIST, MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
+        s.album = text(md, MediaMetadata.METADATA_KEY_ALBUM, null);
+        if (s.title.isEmpty()) return null;
+        s.id = idOf(c.getPackageName(), s.title, s.artist, text(md, MediaMetadata.METADATA_KEY_MEDIA_ID, null));
+        s.dur = Math.max(0, md.getLong(MediaMetadata.METADATA_KEY_DURATION));
+        s.art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+        if (s.art == null) s.art = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
+        s.playing = st.getState() == PlaybackState.STATE_PLAYING;
+        s.pos = Math.max(0, st.getPosition());
+        s.at = st.getLastPositionUpdateTime() > 0 ? st.getLastPositionUpdateTime() : SystemClock.elapsedRealtime();
+        s.speed = st.getPlaybackSpeed() > 0 ? st.getPlaybackSpeed() : 1f;
+        return s;
     }
 
     private void emit() {
@@ -168,15 +250,10 @@ public class PlayerWatch extends NotificationListenerService
                     artN++;
                 }
                 sentKey = key;
-                // Spotify names the track in the media ID: then the Spicy API's word-synced lyrics
-                // work too.
                 String mid = text(md, MediaMetadata.METADATA_KEY_MEDIA_ID, null);
-                java.util.regex.Matcher sp =
-                        java.util.regex.Pattern.compile("spotify:track:([A-Za-z0-9]{22})")
-                                .matcher(mid);
                 JSONObject t = new JSONObject();
                 t.put("type", "track");
-                t.put("id", sp.find() ? sp.group(1) : "ph" + Integer.toHexString(key.hashCode()));
+                t.put("id", idOf(pkg, title, artist, mid));
                 t.put("title", title);
                 t.put("artist", artist);
                 t.put("a1", artist.split(",|&| feat\\.| x ")[0].trim());

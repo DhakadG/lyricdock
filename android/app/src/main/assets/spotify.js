@@ -26,12 +26,35 @@ const Web = (() => {
   try {
     tok = JSON.parse(localStorage.getItem(KEY) || '{}');
   } catch (e) {}
-  const save = () => {
+  // Android: the car (SpotifyApi.java) uses the same sign-in while this page isn't running. Spotify replaces the refresh
+  // token on each use, so one refreshed over there comes back here before this copy is used or saved again.
+  const takeBack = () => {
+    let t = null;
+    try {
+      t = JSON.parse(window.Dock?.spotifyTake?.() || 'null');
+    } catch (e) {}
+    if (!t?.refresh || !tok.refresh || t.cid !== tok.cid) return false;
+    tok = { ...tok, refresh: t.refresh, access: t.access, exp: t.exp };
+    return true;
+  };
+  const share = () => {
+    const { refresh, cid, access, exp } = tok;
+    try {
+      window.Dock?.spotifyKeep?.(JSON.stringify(refresh ? { refresh, cid, access, exp } : {}));
+    } catch (e) {}
+  };
+  const store = () => {
     try {
       localStorage.setItem(KEY, JSON.stringify(tok));
     } catch (e) {}
+    share();
+  };
+  const save = own => {
+    if (!own) takeBack();
+    store();
     window.Sync?.push();
-  }; // a new refresh token goes to the account (sync.js)
+  };
+  if (tok.refresh) takeBack() ? save() : share(); // a new refresh token goes to the account (sync.js)
   const cid = () => (Settings.S.spClientId || '').trim().toLowerCase();
   const loggedIn = () => !!tok.refresh && tok.cid === cid();
   const b64url = buf =>
@@ -139,6 +162,7 @@ const Web = (() => {
     if (!r?.ok) {
       // Another screen on this LyricDock account used the refresh token (Spotify replaces it on each use): take theirs.
       if (j.error === 'invalid_grant' && params.grant_type === 'refresh_token') {
+        if (takeBack()) return (save(true), true); // the car did, a moment ago
         const t = await window.Sync?.rescue(params.refresh_token);
         if (t) {
           tok = { ...tok, ...t, access: null, exp: 0 };
@@ -160,7 +184,7 @@ const Web = (() => {
       refresh: j.refresh_token || tok.refresh,
       exp: Date.now() + (j.expires_in - 60) * 1000,
     };
-    save();
+    save(true);
     return true;
   }
 
@@ -178,6 +202,7 @@ const Web = (() => {
           return !!tok.access && Date.now() < tok.exp;
         })()
       : (tok.access && Date.now() < tok.exp) ||
+        (takeBack() && (save(true), Date.now() < tok.exp)) ||
         (loggedIn() &&
           (refreshing ??= token({ grant_type: 'refresh_token', refresh_token: tok.refresh, client_id: cid() }).finally(
             () => {
@@ -264,6 +289,8 @@ const Web = (() => {
         device: s.device?.name,
         dtype: s.device?.type,
         volume: vol,
+        pos: s.progress_ms,
+        posAt: performance.now(),
         shuffle: s.shuffle_state,
         repeat: { off: 0, context: 1, track: 2 }[s.repeat_state] ?? 0,
       };
@@ -296,6 +323,18 @@ const Web = (() => {
     dueAt = Date.now() + ms;
   };
 
+  // Spotify's queue trails a song change by a moment: asked too early it is still the old song's, and its "next" is the
+  // song now playing. Only the answer that belongs to t counts.
+  async function queueFor(t) {
+    for (const wait of [0, 900, 1800]) {
+      if (wait) await new Promise(res => setTimeout(res, wait));
+      if (cur !== t) return null;
+      const j = (await api('GET', '/me/player/queue'))?.json;
+      if (j && (!j.currently_playing || j.currently_playing.id === t.id)) return j;
+    }
+    return null;
+  }
+
   async function newTrack(it) {
     cur = { ...info(it), liked: undefined };
     const t = cur;
@@ -313,9 +352,9 @@ const Web = (() => {
     // Lyrics (the Spicy API if a key is set, else LRCLIB) and the next song, side by side: a slow lyrics site must not
     // hold up the preload. The next song's lyrics are fetched now too, so a skip shows them at once.
     const lyrics = async s => (Api.enabled() ? await Api.get(s.id) : null) ?? (await Lrclib.get(s));
-    const [l, q] = await Promise.all([lyrics(t), api('GET', '/me/player/queue')]);
+    const [l, q] = await Promise.all([lyrics(t), queueFor(t)]);
     if (l && cur === t) out({ type: 'track', ...t, lyrics: l });
-    const n = q?.json?.queue?.find(x => x?.type === 'track');
+    const n = q?.queue?.find(x => x?.type === 'track');
     if (!n || cur !== t) return;
     const ni = info(n);
     out({ type: 'preload', ...ni, after: t.uri, lyrics: null });
@@ -340,7 +379,23 @@ const Web = (() => {
             ? `${state.device || 'That device'} won't start playing from the background - press play in Spotify there once`
             : `Spotify refused that (${r.status}${e.message ? `: ${e.message}` : ''})`;
   };
-  async function control(cmd, arg, retried) {
+  // Spotify runs player requests in no particular order when they overlap: these wait for the one before to be answered.
+  const ORDERED = new Set(['next', 'prev', 'seek', 'toggle']);
+  let line = Promise.resolve(),
+    inLine = 0;
+  const control = (cmd, arg) => {
+    if (!ORDERED.has(cmd)) return run(cmd, arg);
+    inLine++;
+    return (line = line
+      .then(() => run(cmd, arg))
+      .catch(() => {})
+      .finally(() => {
+        if (!--inLine) kick(250); // one look once the whole burst is through, not at every song it passes
+      }));
+  };
+  // How far into the song Spotify is, by the last poll.
+  const played = () => (state.pos ?? 0) + (state.playing ? performance.now() - (state.posAt ?? 0) : 0);
+  async function run(cmd, arg, retried) {
     if (!loggedIn()) return window.notice?.('Not signed in to Spotify - Settings → Music');
     let r = null;
     // toggle / shuffle / like flip the known state before the request: two quick taps used to both read the last poll
@@ -348,8 +403,14 @@ const Web = (() => {
     if (cmd === 'toggle')
       r = await api('PUT', (state.playing = !state.playing) ? '/me/player/play' : '/me/player/pause');
     else if (cmd === 'next') r = await api('POST', '/me/player/next');
-    else if (cmd === 'prev') r = await api('POST', '/me/player/previous');
-    else if (cmd === 'seek') r = await api('PUT', `/me/player/seek?position_ms=${Math.max(0, Math.round(arg))}`);
+    else if (cmd === 'prev') {
+      // Late in a song "previous" means its start; a swipe back (hard) means the song before. Rewound first, so it is that
+      // whether or not the device restarts a song it is well into.
+      const late = played() > 3000;
+      if (late) r = await api('PUT', '/me/player/seek?position_ms=0');
+      if (late && r?.status < 300) state = { ...state, pos: 0, posAt: performance.now() };
+      if (!late || (arg?.hard && r?.status < 300)) r = await api('POST', '/me/player/previous');
+    } else if (cmd === 'seek') r = await api('PUT', `/me/player/seek?position_ms=${Math.max(0, Math.round(arg))}`);
     else if (cmd === 'volume')
       r = await api('PUT', `/me/player/volume?volume_percent=${Math.max(0, Math.min(100, Math.round(arg)))}`);
     else if (cmd === 'shuffle') r = await api('PUT', `/me/player/shuffle?state=${(state.shuffle = !state.shuffle)}`);
@@ -398,7 +459,7 @@ const Web = (() => {
         }
         window.Dock?.toFront?.();
       }
-      if (dev) return control(cmd, { ...arg, device: dev.id }, true);
+      if (dev) return run(cmd, { ...arg, device: dev.id }, true);
     }
     // An idle iPhone stops being Spotify's active device (404): hand playback back to it once, then try again.
     if (r?.status === 404 && lastDevice && !retried && cmd !== 'heart' && cmd !== 'device' && cmd !== 'devVolume') {
@@ -407,7 +468,7 @@ const Web = (() => {
         if (cmd === 'toggle') state.playing = !state.playing;
         else if (cmd === 'shuffle') state.shuffle = !state.shuffle; // the retry flips it again
         await new Promise(res => setTimeout(res, 400));
-        return control(cmd, arg, true);
+        return run(cmd, arg, true);
       }
     }
     const failed = (r && r.status >= 400) || (!r && Date.now() < backoff);
@@ -417,7 +478,7 @@ const Web = (() => {
     } else if (failed)
       window.notice?.(`Spotify is rate-limiting this app - try again in ${Math.ceil((backoff - Date.now()) / 1000)} s`);
     if (failed) window.controlFailed?.(); // the screen already showed the change: undo it
-    kick(failed ? 0 : 250);
+    if (failed || !ORDERED.has(cmd)) kick(failed ? 0 : 250);
   }
 
   function setWanted(w) {
@@ -630,9 +691,7 @@ const Web = (() => {
     adopt: t => {
       if (t.refresh === tok.refresh) return;
       tok = { ...t, access: null, exp: 0 };
-      try {
-        localStorage.setItem(KEY, JSON.stringify(tok));
-      } catch (e) {}
+      store();
       kick();
     },
     // A hidden tab's timers can be held back to one a minute; the open miniplayer pokes once a second (mini.js).
