@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.browse.MediaBrowser;
@@ -329,7 +328,7 @@ public class CarService extends MediaBrowserService implements Runnable {
 
     // A row tapped in a list, or one of the player's own buttons.
     void picked(String id) {
-        if (id == null) return;
+        if (id == null || !id.matches("(line|q):-?\\d{1,18}|(skip|play|do|set):.+")) return;
         if (id.startsWith("line:")) cmd("seek", Math.max(0, Long.parseLong(id.substring(5)) + delay()));
         else if (id.startsWith("q:")) PlayerWatch.cmd("skipTo", Long.parseLong(id.substring(2)));
         else if (id.startsWith("skip:") || id.startsWith("play:")) net.post(new CarOp(this, CarOp.PLAY, id, 0));
@@ -547,11 +546,8 @@ public class CarService extends MediaBrowserService implements Runnable {
 
     void loadArt(String url) throws Exception {
         if (!url.startsWith("https://")) return;
-        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-        c.setConnectTimeout(6000);
-        c.setReadTimeout(10000);
-        byte[] b = Http.bytes(c.getInputStream());
-        if (url.equals(artFor)) webArt = BitmapFactory.decodeByteArray(b, 0, b.length);
+        Bitmap b = Http.picture(url, 500);
+        if (url.equals(artFor)) webArt = b;
         poke(false);
     }
 

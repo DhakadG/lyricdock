@@ -25,7 +25,7 @@ class PageClient extends WebViewClient {
         // the address only changes it for the page's image cache. ACAO: the page samples its
         // colours.
         if (url.startsWith(PlayerWatch.ART_URL)) {
-            byte[] b = PlayerWatch.art;
+            byte[] b = PlayerWatch.art();
             if (b == null) // answered here: returning null would ask the real internet for it
                 return new WebResourceResponse(
                         "text/plain",
@@ -69,6 +69,13 @@ class PageClient extends WebViewClient {
                             html.getBytes(java.nio.charset.Charset.forName("UTF-8"))));
         }
         return null;
+    }
+
+    // The dock is one page from the app itself. Nothing may take its place: a page from the net would get the app's bridge
+    // (links open in the browser: MainActivity.openPage). Frames inside it, the music video, load as they like.
+    @Override
+    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+        return req.isForMainFrame() && !req.getUrl().toString().startsWith("file:///android_asset/");
     }
 
     // Returning true keeps the app alive when the renderer dies; MainActivity swaps in a fresh

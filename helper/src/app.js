@@ -3,7 +3,7 @@ const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const $ = id => document.getElementById(id);
 const toast = (text, bad) => {
   const t = document.createElement('div');
-  t.className = 'toast' + (bad ? ' error' : '');
+  t.className = 'toast' + (bad ? ' err' : '');
   t.textContent = text;
   $('toasts').append(t);
   setTimeout(() => t.remove(), 3500);
@@ -25,6 +25,7 @@ document.querySelectorAll('.nav-item').forEach(
 );
 document.addEventListener('click', e => {
   const u = e.target.closest('[data-url]')?.dataset.url;
+  if (u) e.preventDefault();
   if (u) invoke('open_url', { url: u }).catch(err => toast(String(err), true));
 });
 
@@ -287,4 +288,12 @@ $('faq').innerHTML = FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a
 
 $('btn-quit').onclick = () => invoke('quit');
 refresh().catch(e => toast(String(e), true));
-setInterval(() => refresh().catch(() => {}), 15000);
+// Only while the window shows: each look starts PowerShell a few times, and the helper sits in the tray all day.
+setInterval(async () => {
+  const seen = await window.__TAURI__.window
+    .getCurrentWindow()
+    .isVisible()
+    .catch(() => true);
+  if (seen && !document.hidden) refresh().catch(() => {});
+}, 15000);
+addEventListener('focus', () => refresh().catch(() => {}));

@@ -33,8 +33,12 @@ final class CarOp implements Runnable {
             else if (op == CMD) c.sendCmd(s, n);
             else if (op == PLAY) c.sendPlay(s);
             else if (op == SEARCH) c.sendSearch(s);
-            else if (op == LIBRARY) result.sendResult(c.library());
-        } catch (Exception ignored) { // the car's screen must never take the app down
+            else if (op == LIBRARY) {
+                result.sendResult(c.library());
+                result = null;
+            }
+        } catch (Exception e) { // the car's screen must never take the app down
+            if (result != null) result.sendResult(null); // (an unanswered list turns forever)
         }
     }
 }

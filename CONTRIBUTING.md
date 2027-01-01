@@ -36,7 +36,7 @@ The Java side uses no inner, anonymous or lambda classes (the Gradle-free `d8` s
 ## Pull requests
 
 - One topic per PR; describe what you tested and on which device / Spotify version.
-- CI (`.github/workflows/build.yml`) syntax-checks the JavaScript and builds the APK.
+- CI (`.github/workflows/build.yml`) syntax-checks the JavaScript, runs the tests in `tests/` (all but `sso.test.mjs`, which needs the private key) and builds the APK.
 - Releases are cut by the maintainer with `./scripts/release.ps1 -Version x.y.z` (bumps every version, tags, uploads the APK and helper).
 
 By contributing you agree that your contribution is licensed under the AGPL-3.0, like the rest of the project.

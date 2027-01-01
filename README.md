@@ -35,7 +35,7 @@ It works **with** Spotify on your computer (through a small Spicetify extension)
                      ┌─────────────────┐        Spotify Web API (your own Client ID)
                      │  LyricDock app  │◄────── Standalone mode: follows whatever device
                      │  (Android)      │        your account is playing on, anywhere
-                     └─────────────────┘        + Spicy Lyrics API (your key) / LRCLIB
+                     └─────────────────┘        + Spicy Lyrics, NetEase, Kugou… / LRCLIB
 ```
 
 - **Desktop mode** — Spotify on your Windows PC with [Spicetify](https://spicetify.app) runs the LyricDock
@@ -43,7 +43,7 @@ It works **with** Spotify on your computer (through a small Spicetify extension)
   coverage (it reuses what Spicy Lyrics already loaded), instant sync, no extra API keys.
 - **Standalone mode** — no PC, no Spicetify. The phone signs in to **your Spotify account** through the Spotify Web
   API (your own free developer "app", a 5-minute setup) and follows playback on any device: your phone's Spotify, a
-  speaker, the web player, a car. Lyrics come from the Spicy Lyrics API (with your own free key) and LRCLIB.
+  speaker, the web player, a car. Lyrics come from Spicy Lyrics, NetEase, QQ Music, Kugou and LRCLIB.
 - **Auto** (the default) — desktop mode while Spotify plays on the PC, standalone otherwise. Switches by itself.
 
 ---
@@ -65,23 +65,23 @@ It works **with** Spotify on your computer (through a small Spicetify extension)
 
 The display app is the same everywhere; these are independent choices you can mix:
 
-| Choice                        | Options                                                                                      | Where to set it                                    |
-| ----------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| Playback source               | **Auto** · Desktop only · Spotify account only                                               | Phone: Settings → Music                            |
-| Connection to the PC          | **Wireless** (Wi-Fi/LAN) · Wired (USB tethering) · adb (developers)                          | automatic; see [guides](#setup-guides)             |
-| How the app runs              | **Normal app** · **Kiosk** (dedicated dock: full screen, boots into it, silent updates)      | Install method; leave kiosk in Settings → Screen   |
-| Pairing with the PC           | **Pairing code** (once) · **Automatic via your Spotify account** · several phones per PC     | Spotify: LyricDock button → Phones                 |
-| Signalling (connection setup) | **LyricDock's own ntfy** (always) · plus your own ntfy server or the Helper's local relay    | Phone: Settings → Connection → Signalling server   |
-| Lyrics source                 | Desktop Spicy cache → Spotify → LRCLIB · Spicy Lyrics API (your key) → LRCLIB                | automatic; add a key in Settings → Lyrics sources  |
-| Device                        | Phone · tablet · Android TV box · custom Android build (e.g. Raspberry Pi + LineageOS)       | see [What you need](#what-you-need)                |
-| Look                          | 7 layouts × 7 backgrounds (incl. Spotify Canvas and music video) × all settings, or a preset | Settings (phone) or the LyricDock panel in Spotify |
+| Choice                        | Options                                                                                      | Where to set it                                      |
+| ----------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Playback source               | **Auto** · Desktop only · Spotify account only                                               | Phone: Settings → Music                              |
+| Connection to the PC          | **Wireless** (Wi-Fi/LAN) · Wired (USB tethering) · adb (developers)                          | automatic; see [guides](#setup-guides)               |
+| How the app runs              | **Normal app** · **Kiosk** (dedicated dock: full screen, boots into it, silent updates)      | Install method; leave kiosk in Settings → Screen     |
+| Pairing with the PC           | **Pairing code** (once) · **Automatic via your Spotify account** · several phones per PC     | Spotify: LyricDock button → Devices                  |
+| Signalling (connection setup) | **LyricDock's own ntfy** (always) · plus your own ntfy server or the Helper's local relay    | Phone: Settings → Connection → Fine-tuning           |
+| Lyrics source                 | Desktop Spicy cache → Spotify → LRCLIB · Spicy Lyrics, LRCLIB, NetEase, QQ Music, Kugou      | automatic; the order is in Settings → Lyrics sources |
+| Device                        | Phone · tablet · Android TV box · custom Android build (e.g. Raspberry Pi + LineageOS)       | see [What you need](#what-you-need)                  |
+| Look                          | 7 layouts × 7 backgrounds (incl. Spotify Canvas and music video) × all settings, or a preset | Settings (phone) or the LyricDock panel in Spotify   |
 
 Common recipes:
 
 - **"Just a lyrics screen next to my PC"** → Desktop · wireless, normal app, pairing code. Nothing but Spicetify.
 - **"A dedicated dock that is always on"** → Desktop · wireless (or Auto), **kiosk**, on a charger.
 - **"I don't use Spicetify / I listen on my phone or a speaker"** → Standalone, with a Spotify Client ID and a
-  Spicy Lyrics key.
+  Spicy Lyrics key if you want one.
 - **"Both"** → Auto: the PC when it plays, your account otherwise. Pair once and sign in once.
 - **"My Wi-Fi blocks devices from talking to each other"** → Desktop · wired (USB tethering) or Standalone.
 - **"A screen in two rooms"** → pair both phones with the same Spotify; each keeps its own settings.
@@ -108,7 +108,7 @@ Common recipes:
 | **Spotify Premium**                          | play / pause / skip / seek / volume **in standalone mode**, and for owning a Spotify developer app | paid            | —                                                                                                                      |
 | [Spicetify](https://spicetify.app)           | desktop mode                                                                                       | free            | [spicetify.app/docs/getting-started](https://spicetify.app/docs/getting-started)                                       |
 | **Spotify Client ID**                        | standalone mode, and automatic pairing by account                                                  | free            | [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) — [how](#spotify-client-id-standalone-mode) |
-| **Spicy Lyrics publishable key** (`sl_pk_…`) | word-synced lyrics in standalone mode; fills gaps in desktop mode                                  | free            | [developers.spicylyrics.org](https://developers.spicylyrics.org) — [how](#spicy-lyrics-api-key-optional)               |
+| **Spicy Lyrics publishable key** (`sl_pk_…`) | optional: your own limit at Spicy Lyrics instead of the shared one                                 | free            | [developers.spicylyrics.org](https://developers.spicylyrics.org) — [how](#spicy-lyrics-api-key-optional)               |
 | Spicy Lyrics extension                       | best lyrics in desktop mode (optional)                                                             | free            | Spicetify Marketplace → "Spicy Lyrics"                                                                                 |
 
 **Not needed, never use:** a Spotify _client secret_ (LyricDock uses PKCE, no secret exists in it), a Spicy Lyrics
@@ -133,12 +133,13 @@ Your own Spotify "app" lets the phone read your playback from Spotify's Web API.
    Ignore the client secret — LyricDock doesn't use one.
 4. **Other people's accounts:** new apps are in _Development mode_, limited to **5 users**. To let someone else sign
    in, add their Spotify e-mail under **User Management** in the app's settings. You don't need to add yourself.
-5. On the phone: **Settings (⚙) → Account → Spotify Client ID** → paste → **Spotify account → Sign in** →
+5. On the phone: **Settings (⚙) → Music → Spotify Client ID** → paste → **Spotify account → Sign in** →
    log in on Spotify's page → **Agree**. The status shows _Signed in · <device>_ when something plays.
 
 ### Spicy Lyrics API key (optional)
 
-Word-synced lyrics in standalone mode, and a fallback in desktop mode when the Spicy cache has nothing:
+Signed-in screens already get Spicy Lyrics through LyricDock's server. With a key of your own the phone asks Spicy Lyrics
+directly, with its own limit:
 
 1. Go to **[developers.spicylyrics.org](https://developers.spicylyrics.org)** and sign in.
 2. Create an application (name/URL: anything, e.g. `LyricDock` and this repo's URL).
@@ -221,8 +222,8 @@ For networks that block device-to-device traffic, or if you prefer a cable. No a
 
 1. Install the app (A.2 or E).
 2. Create a [Spotify Client ID](#spotify-client-id-standalone-mode) and sign in on the phone.
-3. Recommended: add a [Spicy Lyrics API key](#spicy-lyrics-api-key-optional) for word-synced lyrics (without it,
-   LRCLIB provides line-synced lyrics for most songs).
+3. Lyrics need nothing more: word-synced ones come through your LyricDock sign-in. Your own
+   [Spicy Lyrics API key](#spicy-lyrics-api-key-optional) is optional.
 4. Settings → Music → **Playback source: Spotify account** (or leave **Auto**).
 5. Play Spotify anywhere (phone, speaker, web player). The display follows within a second or two; its controls
    control that device (Premium).
@@ -323,7 +324,7 @@ phone screen). Nothing needs it day to day.
 - **Presets:** built-in **Default** (the shipped config: the `def` values in [`settings.js`](android/app/src/main/assets/settings.js)),
   **Smooth (slow phones)** and **Full Spicy**; save your own from either panel (stored in Spotify on the PC, so a new
   phone picks them up). **Reset all** returns to Default.
-- **Gestures:** swipe left/right to skip (on the cover it follows your finger), double-tap to like, long-press the progress bar to scrub, three-finger swipe to change layout (up/down in landscape, left/right in portrait).
+- **Gestures:** swipe left/right to skip (on the cover it follows your finger), double-tap to like, long-press the progress bar to scrub, swipe with four fingers to change layout. Settings → Controls → **All gestures** lists them all.
 - **Lists:** the controls have buttons for the **queue**, **recently played**, **search**, your **library** (playlists,
   Liked Songs, albums, artists) and **friends' listening activity** (desktop mode). Tap a playlist, album or artist to
   **browse** it (Play / Shuffle at the top, Back to return); tap a song to play it in that list. Every song row has
@@ -451,7 +452,7 @@ config (the `def` values in [`settings.js`](android/app/src/main/assets/settings
 | Interlude dots            | On                           | Three breathing dots fill instrumental gaps and pop just before singing resumes.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Dots after a gap of       | 4 s                          | Minimum silence between lines before the dots appear.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Show credits              | On                           | Songwriters are optional; the lyrics provider (and community sync credits) are always shown, as the providers require.                                                                                                                                                                                                                                                                                                                                                                                                 |
-| Hide explicit words       | Off                          | Masks common English swear words in the lyrics (f***). Only changes what is shown.                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Hide explicit words       | Off                          | Masks common swear words in the lyrics (f***): English, and the strongest ones in Hindi, Spanish, Portuguese, French, German and Italian. Only changes what is shown.                                                                                                                                                                                                                                                                                                                                                  |
 
 **Animations**
 
@@ -459,6 +460,7 @@ config (the `def` values in [`settings.js`](android/app/src/main/assets/settings
 | ------------------------------ | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Lyrics scroll                  | Smooth         | How the lyrics glide to the next line. Springy overshoots a little. Cascade (Better Lyrics' scroll): each line follows on its own, the ones further ahead a little later, like a ripple. Fluid cascade: the same ripple on real springs - every line keeps its own momentum, so a fast passage flows instead of queueing, and settles without a bounce. Options: Smooth / Springy / Snappy / Cascade / Fluid cascade. |
 | Return to the sung line after  | 3 s            | Drag the lyrics up or down to read ahead or look back (flick to scroll fast). This long after you let go, they glide back to the line being sung.                                                                                                                                                                                                                                                                     |
+| Scroll plain lyrics            | On             | Some songs only have plain text, with no word or line times. The page then moves down at an even pace, so the part being sung is roughly on screen. Scroll by hand and it waits a few seconds before it goes on.                                                                                                                                                                                                      |
 | Glow on sung words             | On             | Words glow softly as they are sung (Spicy Lyrics). The most expensive effect: turn it off on slow phones for smoother motion.                                                                                                                                                                                                                                                                                         |
 | Glow strength                  | 100 %          | Size and brightness of the glow.                                                                                                                                                                                                                                                                                                                                                                                      |
 | Lift sung words                | On             | Each word rises and grows slightly as it is sung, then settles.                                                                                                                                                                                                                                                                                                                                                       |
@@ -490,18 +492,19 @@ config (the `def` values in [`settings.js`](android/app/src/main/assets/settings
 
 **Controls**
 
-| Setting                            | Default | What it does                                                                                                                                                                                                                                                                                         |
-| ---------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Hide controls after                | 4s      | Tap anywhere to show play/pause, next, previous, volume and the settings button. They fade out after this many seconds.                                                                                                                                                                              |
-| Quick bar                          | On      | Tap the screen: next to the gear you get swap cover side, romanization, next layout and a Quick settings sheet holding the few settings that matter in the layout you are in (for the clock layouts: card colour, seconds, 12 / 24 h, arrangement, flip animation, sound).                           |
-| Shuffle and repeat buttons         | On      | Adds shuffle and repeat (off / all / one) next to previous and next.                                                                                                                                                                                                                                 |
-| Queue, history and friends buttons | On      | Buttons that open the queue, recently played, your library and your friends' listening activity.                                                                                                                                                                                                     |
-| Volume slider                      | On      | Show a volume slider in the controls. It changes Spotify's volume (not the phone's).                                                                                                                                                                                                                 |
-| Volume buttons control Spotify     | On      | The phone's volume buttons change Spotify's volume (5% per press) instead of the phone's.                                                                                                                                                                                                            |
-| Swipe the cover to skip            | On      | Drag the cover (or the song card in layouts without a big cover) left for the next song, right for the previous one. Drag further to go up to 3 songs; a tab at the screen edge shows where you will land. Swiping anywhere else does nothing. (Swiping up plays / pauses, whatever this is set to.) |
-| Double-tap to like                 | On      | Double-tap anywhere (not on a button) to add the song to Liked Songs or remove it.                                                                                                                                                                                                                   |
-| Tap a line to jump to it           | On      | Tap any synced line to seek Spotify to it.                                                                                                                                                                                                                                                           |
-| Seek slightly before a tapped line | On      | Spotify fades the audio in for about 300 ms after a seek, so landing exactly on a line swallows its first syllable. This seeks 300 ms early.                                                                                                                                                         |
+| Setting                            | Default | What it does                                                                                                                                                                                                                                                               |
+| ---------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hide controls after                | 4s      | Tap anywhere to show play/pause, next, previous, volume and the settings button. They fade out after this many seconds.                                                                                                                                                    |
+| Quick bar                          | On      | Tap the screen: next to the gear you get swap cover side, romanization, next layout and a Quick settings sheet holding the few settings that matter in the layout you are in (for the clock layouts: card colour, seconds, 12 / 24 h, arrangement, flip animation, sound). |
+| Shuffle and repeat buttons         | On      | Adds shuffle and repeat (off / all / one) next to previous and next.                                                                                                                                                                                                       |
+| Queue, history and friends buttons | On      | Buttons that open the queue, recently played, your library and your friends' listening activity.                                                                                                                                                                           |
+| Volume slider                      | On      | Show a volume slider in the controls. It changes Spotify's volume (not the phone's).                                                                                                                                                                                       |
+| Volume buttons control Spotify     | On      | The phone's volume buttons change Spotify's volume (5% per press) instead of the phone's.                                                                                                                                                                                  |
+| Swipe the cover to skip            | On      | Drag the cover (or the song card in layouts without a big cover) left for the next song, right for the previous one. Drag further to go up to 3 songs; a tab at the screen edge shows where you will land. Swiping anywhere else does nothing.                             |
+| Double-tap to like                 | On      | Double-tap anywhere (not on a button) to add the song to Liked Songs or remove it.                                                                                                                                                                                         |
+| Tap a line to jump to it           | On      | Tap any synced line to seek Spotify to it.                                                                                                                                                                                                                                 |
+| Seek slightly before a tapped line | On      | Spotify fades the audio in for about 300 ms after a seek, so landing exactly on a line swallows its first syllable. This seeks 300 ms early.                                                                                                                               |
+| All gestures                       | —       | The ones switched off above are left out.                                                                                                                                                                                                                                  |
 
 **Screen**
 
@@ -652,11 +655,11 @@ config (the `def` values in [`settings.js`](android/app/src/main/assets/settings
 | **"Could not set device owner"** / kiosk refused                      | The phone still has an account signed in (Google, Samsung, …). Remove all accounts or factory-reset, then run `setup-phone.ps1` again.                                                                  |
 | **Standalone: sign-in fails / 403**                                   | Redirect URI must be exactly `http://127.0.0.1:8976/callback`; Web API ticked; the account must be the app owner or listed under User Management (Development mode).                                    |
 | Standalone: controls don't work                                       | Playback control through the Web API needs **Premium**.                                                                                                                                                 |
-| Lyrics missing or only line-synced                                    | Desktop: install Spicy Lyrics in Spotify. Standalone: add a Spicy Lyrics key. Some songs simply have no synced lyrics.                                                                                  |
+| Lyrics missing or only line-synced                                    | Desktop: install Spicy Lyrics in Spotify. Any screen: check Settings → Lyrics sources and that you are signed in to LyricDock. Some songs simply have no synced lyrics.                                 |
 | Notice **"Spicy Lyrics API is rate-limiting"**                        | Temporary; LyricDock uses other sources meanwhile.                                                                                                                                                      |
 | Lyrics early/late (e.g. Bluetooth speaker)                            | Settings → Lyrics → **Sync offset** (try +150 to +300 ms).                                                                                                                                              |
 | Queue / friends / recently played show an error                       | Update Spotify's LyricDock (Check for updates). Friends activity needs desktop mode; the Web API has no friends feed.                                                                                   |
-| Several phones: one keeps disconnecting                               | Each phone needs its own pairing; check Spotify → LyricDock → Phones and the Connection log.                                                                                                            |
+| Several phones: one keeps disconnecting                               | Each phone needs its own pairing; check Spotify → LyricDock → Devices and the Connection log.                                                                                                           |
 | Choppy animation                                                      | **Smooth** preset, or turn off glow; Performance → background resolution 35 %.                                                                                                                          |
 | Phone didn't update                                                   | Settings → Updates → **Check now**. Versions 1.1.0–1.1.3 in kiosk mode could not self-update: reinstall once with `setup-phone.ps1` or the APK.                                                         |
 
@@ -672,11 +675,13 @@ config (the `def` values in [`settings.js`](android/app/src/main/assets/settings
   makes a new code if yours may have been seen.
 - **Extension updates are signed.** The loader in Spotify only runs a LyricDock build whose signature matches the
   release key built into it.
-- **Standalone mode** talks to Spotify's Web API with your own Client ID (PKCE, no secret). Tokens stay on the phone.
-- **Keys** (Client ID, Spicy key) are stored only on the phone (and in Spotify's local storage when synced from the
-  PC panel; presets never include keys). Nothing is sent anywhere else.
-- **Lyrics** are fetched from Spicy Lyrics / Spotify / LRCLIB, cached locally, never redistributed; the provider is
-  always credited.
+- **Standalone mode** talks to Spotify's Web API with your own Client ID (PKCE, no secret).
+- **Keys and sign-ins** (Client ID, Spicy Lyrics key, Spotify sign-in) are kept on the phone and, encrypted, in your
+  LyricDock account, so your other screens start set up. Settings → Account → **Sync with your LyricDock account** limits
+  this or turns it off. Presets never include keys.
+- **Lyrics** come from Spicy Lyrics, Spotify, LRCLIB, NetEase, QQ Music and Kugou. Spicy Lyrics and the last three are asked
+  through LyricDock's server (signed-in screens only), which passes on the song, not who asked. They are cached locally and
+  never redistributed, and the provider is always credited.
 - The installer only writes to Spicetify's folder and one per-user registry key (`lyricdock-updater://`).
 
 ---

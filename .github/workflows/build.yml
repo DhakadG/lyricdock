@@ -9,6 +9,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The build only reads the repository.
+permissions:
+  contents: read
+
 jobs:
   apk:
     runs-on: windows-latest
@@ -27,9 +31,14 @@ jobs:
       - name: Syntax-check the JavaScript
         shell: pwsh
         run: |
-          Get-ChildItem extension/*.js, android/app/src/main/assets/*.js, helper/src/*.js, web/public/*.js | ForEach-Object {
+          Get-ChildItem extension/*.js, android/app/src/main/assets/*.js, helper/src/*.js, web/public/*.js, scripts/*.js, scripts/*.cjs, scripts/*.mjs | ForEach-Object {
             node --check $_.FullName
             if ($LASTEXITCODE) { throw "syntax error in $($_.Name)" }
+          }
+          # the servers are ES modules, in folders without a package.json saying so
+          Get-ChildItem auth/*.js, auth/src/*.js, cloud/src/*.js, ntfy/src/*.js, web/src/*.js | ForEach-Object {
+            Get-Content $_.FullName -Raw | node --check --input-type=module -
+            if ($LASTEXITCODE) { throw "syntax error in $($_.FullName)" }
           }
 
       # sso.test.mjs needs the private signing key (secrets/, never in CI): run it locally with SSO_KEY_FILE.

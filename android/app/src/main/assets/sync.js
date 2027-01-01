@@ -31,6 +31,8 @@ const Sync = (() => {
       localStorage.setItem(WHO, id);
     } catch (e) {}
   };
+  // The Spotify sign-in changed here (renewed, signed out) and the account doesn't know yet: its copy is the old one.
+  let ownToken = false;
   let failed = false, // the last try didn't reach the account
     pulled = false,
     applying = false,
@@ -103,7 +105,7 @@ const Sync = (() => {
           Settings.S[k] !== s[k]
         )
           Settings.set(k, s[k], false);
-      if (d.spotify?.refresh) Web.adopt(d.spotify);
+      if (d.spotify?.refresh && !ownToken) Web.adopt(d.spotify);
       Settings.render();
     } finally {
       applying = false;
@@ -129,19 +131,28 @@ const Sync = (() => {
       sameAccount();
       if (!pulled || scope() === 'off') return;
       if (sending.length) return push(); // one at a time
-      const v = Math.max(Date.now(), seen() + 1);
       sending = [...dirty];
       dirty.clear(); // (a change made while this is on its way counts as new)
-      const r = await call('PUT', { v, data: pack() }).catch(() => null);
+      // What another screen saved since the last look comes in first: everything goes out below, so it would be undone.
+      const r0 = await call('GET').catch(() => null);
+      if (r0?.data && r0.v > seen()) apply(r0);
+      const v = Math.max(Date.now(), seen() + 1);
+      const data = pack(),
+        token = data.spotify?.refresh;
+      const r = await call('PUT', { v, data }).catch(() => null);
       failed = !r?.v;
-      if (r?.v) setSeen(Math.max(seen(), r.v));
-      else sending.forEach(k => dirty.add(k)); // pull() sends them, once the account answers
+      if (r?.v) {
+        setSeen(Math.max(seen(), r.v));
+        if (token === Web.syncToken()?.refresh) ownToken = false;
+      } else sending.forEach(k => dirty.add(k)); // pull() sends them, once the account answers
       sending = [];
       setDirty();
     }, 2000);
   }
   const changed = k => {
-    if (applying || (!pulled && !seen())) return; // (a screen that never synced has nothing the account should take)
+    if (applying) return;
+    if (!k) ownToken = true;
+    if (!pulled && !seen()) return; // (a screen that never synced has nothing the account should take)
     if (k) {
       dirty.add(k);
       setDirty();
@@ -157,10 +168,8 @@ const Sync = (() => {
       await new Promise(r => setTimeout(r, wait));
       const r = await call('GET');
       const t = r?.data?.spotify;
-      if (t?.refresh && t.refresh !== old) {
-        setSeen(Math.max(seen(), r.v));
-        return t;
-      }
+      // (only the sign-in is taken: the settings that came with it still count as unseen, for the next pull)
+      if (t?.refresh && t.refresh !== old) return t;
     }
     return null;
   }

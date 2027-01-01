@@ -17,6 +17,7 @@ const Settings = (() => {
     { type: 'custom', render: () => window.layoutGrid?.() }, // the layout picker: a sketch of every layout (features.js)
     {
       k: 'layout',
+      picker: true, // the sketches above it choose it on the phone; the list is for search and Spotify's panel
       label: 'Layout',
       type: 'choice',
       def: 'split',
@@ -319,7 +320,7 @@ const Settings = (() => {
       label: 'Hide explicit words',
       type: 'toggle',
       def: false,
-      help: 'Masks common English swear words in the lyrics (f***). Only changes what is shown.',
+      help: 'Masks common swear words in the lyrics (f***): English, and the strongest ones in Hindi, Spanish, Portuguese, French, German and Italian. Only changes what is shown.',
     },
     {
       k: 'offset',
@@ -635,7 +636,26 @@ const Settings = (() => {
       label: 'Swipe the cover to skip',
       type: 'toggle',
       def: true,
-      help: 'Drag the cover (or the song card in layouts without a big cover) left for the next song, right for the previous one. Drag further to go up to 3 songs; a tab at the screen edge shows where you will land. Swiping anywhere else does nothing. (Swiping up plays / pauses, whatever this is set to.)',
+      help: 'Drag the cover (or the song card in layouts without a big cover) left for the next song, right for the previous one. Drag further to go up to 3 songs; a tab at the screen edge shows where you will land. Swiping anywhere else does nothing.',
+    },
+    {
+      label: 'All gestures',
+      type: 'info',
+      value: () =>
+        [
+          'Tap: show the controls',
+          S.doubleTapLike && S.showLiked && 'Double tap: like',
+          S.swipe && 'Swipe the cover sideways: next or previous song',
+          'Swipe the cover up: play or pause',
+          'Swipe with four fingers: next layout',
+          'Hold and drag the progress bar: move in the song',
+          S.tapSeek && 'Tap a line: jump to it',
+          'Drag the lyrics: read ahead',
+          'Clock: tap for seconds, hold for light or dark, double tap to leave',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      help: 'The ones switched off above are left out.',
     },
     {
       k: 'doubleTapLike',
@@ -1465,6 +1485,14 @@ const Settings = (() => {
       help: 'Drag the lyrics up or down to read ahead or look back (flick to scroll fast). This long after you let go, they glide back to the line being sung.',
     },
     {
+      k: 'plainScroll',
+      label: 'Scroll plain lyrics',
+      desc: 'Lyrics without timing move along with the song',
+      type: 'toggle',
+      def: true,
+      help: 'Some songs only have plain text, with no word or line times. The page then moves down at an even pace, so the part being sung is roughly on screen. Scroll by hand and it waits a few seconds before it goes on.',
+    },
+    {
       k: 'seekComp',
       label: 'Seek slightly before a tapped line',
       type: 'toggle',
@@ -2071,6 +2099,7 @@ const Settings = (() => {
         '## Scrolling',
         'scroll',
         'scrollBack',
+        'plainScroll',
         '## Sung words',
         'glow',
         'glowStrength',
@@ -2106,6 +2135,7 @@ const Settings = (() => {
         'doubleTapLike',
         'tapSeek',
         'seekComp',
+        'All gestures',
       ],
     },
     {
@@ -2597,7 +2627,7 @@ const Settings = (() => {
   }
 
   function control(x) {
-    if (x.type === 'info') return el('span', 'sl-sp-description', x.value());
+    if (x.type === 'info') return el('span', 'sl-sp-description st-lines', x.value());
     if (x.type === 'action') {
       const box = el('div', 'sl-presets'),
         b = el('button', 'sl-text-btn', x.text());
@@ -2818,7 +2848,8 @@ const Settings = (() => {
     }
     const row = el(
       'div',
-      'sl-sp-row' + (['range', 'text', 'presets', 'action', 'io'].includes(x.type) ? ' sl-sp-row--stacked' : ''),
+      'sl-sp-row' +
+        (['range', 'text', 'presets', 'action', 'io', 'info'].includes(x.type) ? ' sl-sp-row--stacked' : ''),
     );
     const lw = el('div', 'sl-sp-label-wrap');
     const lab = el('div', 'sl-sp-label', x.label);
@@ -2855,6 +2886,7 @@ const Settings = (() => {
   }
   // Opens a section; with a row (its key, or its label when it has none) scrolls there and lights it up.
   function go(g, k) {
+    leave();
     cur = g;
     page = 'section';
     query = '';
@@ -2873,6 +2905,7 @@ const Settings = (() => {
   }
   // One step back (Android's back button, the arrow in the header). false = already at the top: close the sheet.
   function back() {
+    leave();
     if (query) {
       query = '';
       findInput.value = '';
@@ -3033,7 +3066,7 @@ const Settings = (() => {
           });
       }
       head(g.group, g.desc, r);
-      const rs = visibleRows(cur),
+      const rs = visibleRows(cur).filter(x => !x.picker || !window.layoutGrid),
         fold = rs.findIndex(x => x.type === 'fold'),
         key = `>${cur}`;
       for (const x of fold < 0 ? rs : rs.slice(0, fold)) box.append(makeRow(x));
@@ -3091,7 +3124,12 @@ const Settings = (() => {
     render();
     document.body.classList.add('settings-open');
   };
-  const close = () => document.body.classList.remove('settings-open');
+  // A text box saves when it is left: closing or moving on leaves it.
+  const leave = () => sheet()?.contains(document.activeElement) && document.activeElement.blur();
+  const close = () => {
+    leave();
+    document.body.classList.remove('settings-open');
+  };
   const reset = () =>
     undoable('All settings are back to their defaults', () => {
       Object.assign(S, fresh1(defaults), Object.fromEntries(OWN.map(k => [k, S[k]])));
@@ -3141,7 +3179,9 @@ const Settings = (() => {
           cat,
           local,
           pct,
+          when,
         }) => ({
+          off: when && !when(S) ? true : undefined, // (Spotify's panel says so beside it)
           group,
           k,
           label,
@@ -3172,6 +3212,10 @@ const Settings = (() => {
     set,
     setRemote,
     schema,
+    inUse: () =>
+      SCHEMA.filter(x => x.k && x.when?.(S))
+        .map(x => x.k)
+        .join(),
     outline,
     open,
     close,

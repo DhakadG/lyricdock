@@ -96,8 +96,7 @@ public class MainActivity extends Activity
             @SuppressWarnings("deprecation")
             int mode = android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF;
             wifiLock = wm.createWifiLock(mode, "lyricdock:link");
-            wifiLock.setReferenceCounted(false);
-            wifiLock.acquire();
+            wifiLock.setReferenceCounted(false); // held while the dock is on screen: onStart / onStop
         } catch (Exception ignored) {
         }
         if (dev) {
@@ -310,6 +309,20 @@ public class MainActivity extends Activity
         if (url == null || !url.startsWith(SIGN_IN) || url.length() > 300) return false;
         Intent v = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
         if (v.resolveActivity(getPackageManager()) == null) return false;
+        runOnUiThread(new UiOp(this, UiOp.OPEN_URL, 0, url));
+        return true;
+    }
+
+    // A link on the page (account.js): only to the few sites the app links to. false = not opened here.
+    @JavascriptInterface
+    public boolean openPage(String url) {
+        if (url == null
+                || url.length() > 300
+                || !url.matches(
+                        "https://(lyricdock\\.losthusky\\.qzz\\.io|developer\\.spotify\\.com|github\\.com/DhakadG)(/.*)?"))
+            return false;
+        Intent v = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+        if (isOwner() || v.resolveActivity(getPackageManager()) == null) return false;
         runOnUiThread(new UiOp(this, UiOp.OPEN_URL, 0, url));
         return true;
     }
@@ -736,13 +749,39 @@ public class MainActivity extends Activity
         if (!"true".equals(closed) && !isOwner()) moveTaskToBack(true);
     }
 
+    boolean overLock; // "Show over the lock screen while playing" (UiOp)
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        try {
+            if (wifiLock != null) wifiLock.acquire();
+        } catch (Exception ignored) {
+        }
+    }
+
+    // Off screen: the Wi-Fi may nap again (it cost battery all day with the app merely open), and a song that woke the
+    // screen (UiOp.WAKE) no longer puts the dock in front of the lock.
+    @Override
+    protected void onStop() {
+        super.onStop();
+        try {
+            if (wifiLock != null) wifiLock.release();
+        } catch (Exception ignored) {
+        }
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(overLock);
+            setTurnScreenOn(false);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         Reopen.clear(this); // back on screen: the "tap to reopen" notification has done its job
         if (web != null)
             web.evaluateJavascript(
-                    "window.Settings&&Settings.render&&Settings.render()",
+                    "document.body.classList.contains('settings-open')&&window.Settings&&Settings.render()",
                     null); // e.g. back from granting "Reopen by itself"
         applyBars();
         if (isOwner()) startLockTask();

@@ -54,7 +54,8 @@ class UiOp implements Runnable {
                             "lyricdock:wake");
             wl.acquire(3000);
         } else if (op == OVER_LOCK) {
-            if (Build.VERSION.SDK_INT >= 27) a.setShowWhenLocked(f > 0);
+            a.overLock = f > 0;
+            if (Build.VERSION.SDK_INT >= 27) a.setShowWhenLocked(a.overLock);
         } else if (op == CLEAR_CACHE && a.web != null) {
             a.web.clearCache(true);
         } else if (op == OPEN_URL) {

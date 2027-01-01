@@ -131,9 +131,12 @@ $('bgc').addEventListener('webglcontextrestored', () => {
 // phone's GPU (Adreno 505) hold 60fps - full size ran the whole app at 32-42fps.
 // Settings -> Performance -> Background resolution (default 0.5).
 function sizeBg() {
-  const c = $('bgc');
-  c.width = Math.round(innerWidth * S.bgRes);
-  c.height = Math.round(innerHeight * S.bgRes);
+  const c = $('bgc'),
+    w = Math.round(innerWidth * S.bgRes),
+    h = Math.round(innerHeight * S.bgRes);
+  if (c.width === w && c.height === h) return; // setting the size empties the canvas: a flash at every slider step
+  c.width = w;
+  c.height = h;
   kw?.resize();
 }
 function kawarp() {
@@ -163,6 +166,7 @@ function kawarp() {
       k.animationId = requestAnimationFrame(k.renderLoop);
     };
     sizeBg(); // canvas is 300x150 until told otherwise
+    kw.resize();
   } catch (e) {
     kw = null;
   } // no WebGL -> blurred-art fallback below
@@ -304,7 +308,10 @@ window.notice = (text, ms = 3500) => {
   toastT = setTimeout(() => t.classList.remove('show'), ms);
 };
 addEventListener('offline', () => notice('Offline - lyrics and art may be missing until the network is back'));
-addEventListener('online', () => notice('Back online'));
+addEventListener('online', () => {
+  notice('Back online');
+  if (!Lyrics.rank(P.lyrics)) retryLyrics(true);
+});
 
 // ---- track changes
 const OUT = {
@@ -601,6 +608,33 @@ function topUp(id) {
   if (Api.enabled()) Api.get(id).then(l => offerLyrics(id, l));
   if (P.cur?.id === id) Api.find(P.cur).then(l => offerLyrics(id, l));
 }
+
+// The song on screen has no lyrics: why, for the note in their place (lyrics.js). sources: the way out is in Settings.
+window.noLyricsWhy = () => {
+  if (navigator.onLine === false) return { why: "You're offline. They load once the internet is back." };
+  const off = [...new Set((pool.get(P.id) ?? []).map(h => h.source).filter(Boolean))];
+  if (off.length)
+    return { why: `${off.join(' and ')} ${off.length > 1 ? 'have' : 'has'} them, but is switched off.`, sources: true };
+  return { why: 'None of your lyrics sources has them yet.' };
+};
+// Asks every source again, whatever plays the song. quiet: not asked for by a tap.
+let retrying = '';
+window.retryLyrics = async quiet => {
+  const t = P.cur;
+  if (!t || t.id !== P.id || retrying === t.id) return;
+  retrying = t.id;
+  Api.forget(t);
+  const offer = l => (offerLyrics(t.id, l), l);
+  const all = await Promise.all([
+    Api.get(t.id).then(offer),
+    Api.find(t).then(offer),
+    Lrclib.get(t).then(offer, () => null),
+  ]);
+  retrying = '';
+  if (P.id !== t.id || Lyrics.rank(P.lyrics)) return;
+  Lyrics.rebuild(); // the reason may be another one now
+  if (!quiet) notice(all.some(Boolean) ? 'Found, but that source is switched off' : 'Still no lyrics for this song');
+};
 
 async function onTrack(m) {
   // https covers, and the LyricDock Helper's (pc.js: http on the home network, on its own port)
@@ -1087,6 +1121,7 @@ window.showUi = on => {
     document.documentElement.style.setProperty('--tl-dy', `${((s - 1) * w).toFixed(1)}px`);
   }
   document.body.classList.toggle('ui', on);
+  window.uiShown?.(on);
   if (on)
     hideT = setTimeout(() => {
       if (!document.body.classList.contains('qs-open')) document.body.classList.remove('ui');
@@ -1519,6 +1554,17 @@ setInterval(() => {
 // Never the keys: they stay on the screen they were typed on (and in the LyricDock account, sync.js).
 let syncT;
 const noKeys = () => ({ ...S, apiKey: '', videoKey: '', spClientId: '' });
+// Spotify's panel marks the settings that do nothing right now: tell it when that changes.
+let inUse = '',
+  inUseT = 0;
+Settings.onChange(() => {
+  clearTimeout(inUseT);
+  inUseT = setTimeout(() => {
+    const now = Settings.inUse();
+    if (now !== inUse && P.gotHello) send({ type: 'schema', schema: Settings.schema() });
+    inUse = now;
+  }, 400);
+});
 Settings.onChange(() => {
   clearTimeout(syncT);
   syncT = setTimeout(() => send({ type: 'settings', S: noKeys() }), 400);
@@ -1649,9 +1695,10 @@ function apply(k) {
   b.classList.toggle('heart-liked-only', S.heartLikedOnly);
   b.classList.toggle('no-motion-badge', !S.motionBadge);
   b.classList.toggle('show-quality', S.showQuality);
-  try {
-    Dock.setOrientation(S.orientation);
-  } catch (e) {}
+  if (!k || k === '*' || k === 'orientation')
+    try {
+      Dock.setOrientation(S.orientation);
+    } catch (e) {}
   applyInsets();
   const r = document.documentElement.style;
   r.setProperty('--size', S.size);
@@ -1749,10 +1796,14 @@ const clock = t => {
   return `${(t / 60) | 0}:${String(t % 60).padStart(2, '0')}`;
 };
 let lastT = performance.now(),
-  lastSec = -1;
+  lastSec = -1,
+  lastPos = -1,
+  rest = 0, // seconds that nothing has moved: paused, and every line has settled
+  skipped = 0;
 const linkLog = (window.linkLog = []);
 (function tick(t) {
   requestAnimationFrame(tick); // first: an error in one frame must not stop the lyrics for good
+  if (rest > 3 && ++skipped % 6) return; // a paused song needs no 60 looks a second
   const dt = Math.min(0.1, (t - lastT) / 1000) || 0.016;
   lastT = t;
   // Bridge beats every 500ms; the Web API is polled every 1s (3s while paused). Liveness is anything heard from the
@@ -1774,6 +1825,8 @@ const linkLog = (window.linkLog = []);
     $('tcur').textContent = $('dcur').textContent = $('tlcur').textContent = clock(real);
     $('tdur').textContent = $('ddur').textContent = $('tldur').textContent = clock(P.dur);
   }
-  Lyrics.update(P.lyrHold ?? p, dt);
+  rest = !P.playing && real === lastPos && Lyrics.idle() ? rest + dt : 0;
+  lastPos = real;
+  Lyrics.update(P.lyrHold ?? p, dt, P.dur);
   beatBg(p);
 })(performance.now());

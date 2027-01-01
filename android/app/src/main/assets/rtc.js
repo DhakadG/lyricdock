@@ -262,18 +262,23 @@ const Rtc = (() => {
     try {
       pc?.close();
     } catch (e) {}
-    pc = new RTCPeerConnection(ice());
-    pc.ondatachannel = e => wire(e.channel);
-    pc.onconnectionstatechange = () => {
-      const s = pc?.connectionState || 'closed';
+    const p = (pc = new RTCPeerConnection(ice())); // (a newer offer may replace pc while this one is still being answered)
+    p.ondatachannel = e => p === pc && wire(e.channel);
+    p.onconnectionstatechange = () => {
+      if (p !== pc) return;
+      const s = p.connectionState || 'closed';
       if (s !== status && ['connected', 'failed', 'disconnected'].includes(s))
         note({ connected: 'Connected', failed: 'Connection failed', disconnected: 'Connection lost' }[s]);
       status = s;
     };
-    await pc.setRemoteDescription(m.sdp);
-    await pc.setLocalDescription(await pc.createAnswer());
-    await gathered(pc);
-    post(r, topic, await seal({ t: 'answer', id: m.id, sdp: onlyPath(pc.localDescription) }));
+    try {
+      await p.setRemoteDescription(m.sdp);
+      await p.setLocalDescription(await p.createAnswer());
+      await gathered(p);
+    } catch (e) {
+      return; // replaced, or an offer this browser can't read: the computer dials again
+    }
+    if (p === pc) post(r, topic, await seal({ t: 'answer', id: m.id, sdp: onlyPath(p.localDescription) }));
   }
 
   // ---- data channel, with chunking (SCTP messages are capped; raw lyrics can be big)

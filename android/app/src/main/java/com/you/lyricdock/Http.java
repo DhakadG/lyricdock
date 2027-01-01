@@ -19,6 +19,20 @@ final class Http {
         return out.toByteArray();
     }
 
+    // A picture at about px wide: read at a fraction of its size, so a 3000 px cover never sits in memory whole.
+    static android.graphics.Bitmap picture(String url, int px) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(6000);
+        c.setReadTimeout(10000);
+        byte[] b = bytes(c.getInputStream());
+        android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length, o);
+        o.inJustDecodeBounds = false;
+        for (o.inSampleSize = 1; o.outWidth / (o.inSampleSize * 2) >= px; ) o.inSampleSize *= 2;
+        return android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length, o);
+    }
+
     // Throws when there is no connection; any answer, a refusal too, comes back with its status.
     static Http send(String method, String url, String bearer, String type, String body) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();

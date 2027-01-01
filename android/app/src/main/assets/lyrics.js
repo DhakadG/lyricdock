@@ -309,6 +309,43 @@ const Lyrics = (() => {
     writeY(curY);
   }
 
+  // "No lyrics for this song", why, and what can be done about it (app.js noLyricsWhy / retryLyrics).
+  function noneNote(cls, why) {
+    const el = div(cls);
+    el.append(div('nl-t', 'No lyrics for this song'));
+    if (!why) return el;
+    const b = document.createElement('button');
+    b.className = 'nl-b';
+    b.textContent = why.sources ? 'Lyrics sources' : 'Try again';
+    b.onclick = e => {
+      e.stopPropagation();
+      if (why.sources) return (Settings.open(), Settings.go('Lyrics sources'));
+      b.textContent = 'Looking…';
+      b.disabled = true;
+      window.retryLyrics?.();
+    };
+    el.append(div('nl-w', why.why), b);
+    return el;
+  }
+
+  // Lyrics without timing: the page moves along with the song, an even share of it at a time (Settings -> Scroll plain
+  // lyrics). The first and last part of a song are mostly music: the text rests at its start and end there. A hand on the
+  // lyrics stops it for a while.
+  let handAt = -1e9,
+    plainY = 0,
+    plainP = -1;
+  for (const e of ['touchstart', 'touchmove', 'wheel', 'pointerdown'])
+    BOX.addEventListener(e, () => (handAt = performance.now()), { passive: true });
+  function plainScroll(p, dt, dur) {
+    if (p === plainP || !(dur > 0) || !Settings.S.plainScroll || !data?.lines?.length) return;
+    plainP = p;
+    if (performance.now() - handAt < 8000) return void (plainY = BOX.scrollTop);
+    const room = BOX.scrollHeight - BOX.clientHeight,
+      to = room * Math.min(1, Math.max(0, (p / dur - 0.08) / 0.84));
+    plainY += (to - plainY) * Math.min(1, dt * 1.5);
+    if (Math.abs(plainY - BOX.scrollTop) >= 0.5) BOX.scrollTop = plainY;
+  }
+
   function build(lyr) {
     if (free) {
       // another song: reading ahead in the last one is over
@@ -345,7 +382,9 @@ const Lyrics = (() => {
     if (lyr.kind === 'none' || !lyr.lines?.length) {
       synced = false;
       BOX.classList.add('placeholder');
-      LIST.replaceChildren(div('ln empty', 'No lyrics for this song'));
+      const why = window.noLyricsWhy?.();
+      LIST.replaceChildren(noneNote('ln empty', why));
+      document.getElementById('nolyr')?.replaceChildren(noneNote('', why)); // (Default hides the lyrics pane: under the title there)
       return;
     }
     synced = lyr.kind !== 'static';
@@ -404,7 +443,11 @@ const Lyrics = (() => {
       frag.push(c);
     }
     LIST.replaceChildren(...frag);
-    if (!synced) BOX.classList.add('static');
+    if (!synced) {
+      BOX.classList.add('static');
+      BOX.scrollTop = plainY = 0;
+      handAt = -1e9;
+    }
     LIST.offsetHeight;
     if (synced) scrollTo(0, true);
   }
@@ -425,8 +468,8 @@ const Lyrics = (() => {
   // Scroll lead: like Spicy, the list starts moving to the next line a moment before it is sung, so the eye is
   // already there. A seek (position jumps against the clock) snaps instead of sweeping through every line.
   let lastP = null;
-  function update(p, dt) {
-    if (!synced) return;
+  function update(p, dt, dur) {
+    if (!synced) return plainScroll(p, dt, dur);
     const jumped = lastP !== null && Math.abs(p - lastP - dt * 1000) > 1500;
     lastP = p;
     const S = Settings.S,
@@ -772,6 +815,7 @@ const Lyrics = (() => {
     best,
     top,
     rebuild: () => build(data),
+    idle: () => !sc.on && !flow.size && !drag && !free, // nothing is moving
     refresh: () => synced && scrollTo(anchor, true),
     isFree,
     onSeek: f => {

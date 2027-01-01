@@ -7,15 +7,11 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
 
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 
 // Settings -> Screen -> Media notification: the playing song with previous / play-pause / next and a seek bar in the
 // notification shade and on the lock screen, backed by a MediaSession, with the line being sung in its text (CarText).
@@ -216,12 +212,7 @@ class MediaNotif implements Runnable {
         }
         Bitmap b = null;
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(art).openConnection();
-            c.setConnectTimeout(6000);
-            c.setReadTimeout(10000);
-            try (InputStream in = c.getInputStream()) {
-                b = BitmapFactory.decodeStream(in);
-            }
+            b = Http.picture(art, 512);
             if (b != null && b.getWidth() > 512)
                 b = Bitmap.createScaledBitmap(b, 512, 512 * b.getHeight() / b.getWidth(), true);
         } catch (Exception ignored) {

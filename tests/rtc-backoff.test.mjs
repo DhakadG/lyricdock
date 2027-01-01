@@ -47,7 +47,8 @@ test('refused relay handshakes back off 3 s, 6 s, ... 2 min with jitter; an open
     setTimeout: (fn, ms) => timers.push({ fn, ms }),
     setInterval: () => 0,
   });
-  for (let i = 0; i < 100 && !sockets.length; i++) await new Promise(r => setImmediate(r));
+  // The topic's key is derived with real crypto first, which takes a slow machine a while.
+  for (let i = 0; i < 1000 && !sockets.length; i++) await new Promise(r => setTimeout(r, 10));
   assert.equal(sockets.length, 1);
   assert.match(sockets[0].url, /^wss:\/\/ntfy\.losthusky\.qzz\.io\/ld[0-9a-f]{24}\/ws$/);
 

@@ -1637,6 +1637,10 @@ body.settings-open .sl-modal-container > * {
   color: var(--t2);
   line-height: 1.4;
 }
+.st-lines {
+  white-space: pre-line;
+  line-height: 1.7;
+}
 /* ⓘ help: a small chip after the label; tap to expand the explanation. */
 .sl-help-btn {
   flex: none;
@@ -4679,6 +4683,11 @@ body.art-dragging #left {
   font-size: 0.7rem;
   color: rgba(255, 255, 255, 0.35);
 }
+.si-card .si-f a {
+  display: inline-block;
+  padding: 10px 6px;
+  color: rgba(255, 255, 255, 0.6);
+}
 @media (hover: hover) {
   .si-go:hover,
   .si-alt:hover {
@@ -5287,14 +5296,46 @@ body.nolyrics.layout-split #left {
   flex: 1 1 auto;
   animation: nolyrIn 0.5s var(--ease);
 }
-body.nolyrics.layout-split #meta::after {
-  content: 'No lyrics for this song';
+#nolyr {
+  display: none;
+}
+body.nolyrics.layout-split #nolyr {
   display: block;
   margin-top: 1.6vmin;
-  font-size: 2.2vmin;
+  font-size: max(13px, 2.2vmin);
   font-weight: 600;
   letter-spacing: 0.02em;
-  opacity: 0.4;
+}
+#nolyr .nl-t {
+  opacity: 0.6;
+}
+.nl-w {
+  margin-top: 0.3em;
+  font-size: max(13px, 0.55em);
+  font-weight: 500;
+  line-height: 1.35;
+  opacity: 0.75;
+}
+#nolyr .nl-w {
+  font-size: max(12px, 0.85em);
+  opacity: 0.5;
+}
+.nl-b {
+  margin-top: 0.9em;
+  min-height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-family: inherit;
+  font-size: max(13px, 2vmin);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+.nl-b:active {
+  background: rgba(255, 255, 255, 0.24);
 }
 @keyframes nolyrIn {
   from {
@@ -6301,5 +6342,18 @@ body.layout-nowbar #album {
     padding-left: 7px;
     padding-right: 7px;
     font-size: 0.74rem;
+  }
+}
+/* Reduce motion (the system's setting): nothing moves for decoration. Long titles still scroll, as that is how they are read,
+   and the lyrics follow their own switches. */
+@media (prefers-reduced-motion: reduce) {
+  #bgGrad,
+  body.drift #bg,
+  body.layout-nowbar:not(.paused):not(.no-spin) #art,
+  body:not(.paused) #qw b,
+  body.q-lossless.qi-led:not(.paused) #art::after,
+  .ln.skel,
+  .eq i {
+    animation: none;
   }
 }

@@ -129,11 +129,8 @@ final class CarLyrics implements Runnable {
 
     private List<CarLine> lookup() throws Exception {
         String first = artist.split(",")[0].trim();
-        String hit =
-                Http.get(
-                        "https://lrclib.net/api/get?track_name=" + q(title) + "&artist_name=" + q(first)
-                                + "&album_name=" + q(album) + "&duration=" + Math.round(dur / 1000.0));
-        List<CarLine> l = hit == null ? null : lrc(synced(new JSONObject(hit)));
+        List<CarLine> l = exact(first);
+        if ((l == null || l.isEmpty()) && !first.equals(artist)) l = exact(artist); // "Tyler, The Creator" is one name
         String[] asks = {title + " " + first, bare(title) + " " + first, bare(title)};
         for (int i = 0; (l == null || l.isEmpty()) && i < asks.length; i++) {
             if (i > 0 && asks[i].equals(asks[i - 1])) continue;
@@ -141,6 +138,14 @@ final class CarLyrics implements Runnable {
             if (r != null) l = lrc(pick(new JSONArray(r)));
         }
         return l == null ? new ArrayList<CarLine>() : l;
+    }
+
+    private List<CarLine> exact(String by) throws Exception {
+        String hit =
+                Http.get(
+                        "https://lrclib.net/api/get?track_name=" + q(title) + "&artist_name=" + q(by)
+                                + "&album_name=" + q(album) + "&duration=" + Math.round(dur / 1000.0));
+        return hit == null ? null : lrc(synced(new JSONObject(hit)));
     }
 
     private static String synced(JSONObject o) {

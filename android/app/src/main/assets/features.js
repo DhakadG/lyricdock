@@ -271,7 +271,9 @@
     pillEl.style.left = `${r.left + r.width / 2}px`;
     pillEl.style.top = `${r.bottom}px`;
   }
-  setInterval(pill, 250);
+  // (it shows with the controls: nothing to measure or write while they are away)
+  setInterval(() => document.body.classList.contains('ui') && pill(), 250);
+  window.uiShown = on => on && pill();
   addEventListener('resize', () => {
     pillSig = '';
     pill();
@@ -1113,7 +1115,12 @@
       document.body.classList.remove('lists-open');
     };
     main.onkeydown = e => {
-      if (e.key !== 'Enter' || e.target !== main) return;
+      if (!['Enter', ' '].includes(e.key) || e.target !== main) return;
+      e.preventDefault(); // (Space would scroll the list)
+      press();
+    };
+    main.onclick = e => e.detail === 0 && e.target.closest('button') === null && press(); // a screen reader's tap: no pointer events
+    const press = () => {
       sx = sy = dx = 0;
       drag = false;
       id = -1;
@@ -2101,7 +2108,7 @@
     });
     ov.replaceChildren(...out);
   }
-  setInterval(blocks, 700);
+  setInterval(() => S.showBlocks && blocks(), 700);
   addEventListener('resize', blocks);
 
   // ---- settings -> page (runs after app.js apply)
@@ -3108,11 +3115,15 @@
     };
     const back =
       '<button class="su-back" data-a="home" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>';
-    // The phone's kiosk has no browser to open a link in: there the address is just shown.
+    // A kiosk has no browser to open a link in: there the address is just shown. (In the app account.js opens links.)
+    let opens = web;
+    try {
+      opens ||= typeof Dock.openPage === 'function' && !Dock.kioskOn();
+    } catch (e) {}
     const link = (url, text) =>
-      web ? `<a class="su-link" href="${url}" target="_blank" rel="noopener">${text} ↗</a>` : `<b>${text}</b>`;
+      opens ? `<a class="su-link" href="${url}" target="_blank" rel="noopener">${text} ↗</a>` : `<b>${text}</b>`;
     const btnLink = (url, text) =>
-      web
+      opens
         ? `<a class="su-go" href="${url}" target="_blank" rel="noopener">${text} ↗</a>`
         : `<span class="su-note">Open <b>${url.replace('https://', '')}</b> on a computer or phone</span>`;
     const DASH = 'https://developer.spotify.com/dashboard';
@@ -3172,7 +3183,7 @@
       ['Do I need the client secret?', 'No. LyricDock signs in without it. Never paste the secret anywhere.'],
       [
         'What can LyricDock do with my account?',
-        'See what is playing and control playback - nothing else. You can remove it any time at spotify.com/account/apps.',
+        'See what is playing, control playback and the queue, show your library, playlists and recently played songs, and like or unlike songs when you tap the heart. It never changes your playlists and never posts anything. You can remove it any time at spotify.com/account/apps.',
       ],
     ];
     const views = {
@@ -3548,7 +3559,12 @@
   } catch (e) {}
 
   // ---- explicit filter used by lyrics.js when building lines
+  // (other languages: the common ones, whole words; no look-behind, older iPhones can't read it)
+  const BAD2 =
+    /(^|[^\p{L}\p{M}])(chutiy[ae]\w*|(?:bhen|behen|bahen)ch?od\w*|madarch?od\w*|bhos[a]?d\w*|gaandu?|चूतिय\p{M}*|भेनचोद|बहनचोद|मादरचोद|भोसड\p{L}?\p{M}*|put[ao]s?|mierda|joder|coñ[oa]s?|pendej[oa]s?|cabr[oó]n\w*|ching(?:a|ar|ada|ado|uen)\w*|verga|caralho|porra|foder|buceta|putain|merde|connards?|salopes?|encul[ée]s?|schei(?:ß|ss)e?\w*|fotze\w*|hurens(?:ohn|öhne)|arschl(?:och|öcher)|cazz[oi]|stronz[aoie]|vaffanculo)(?![\p{L}\p{M}])/giu;
   const BAD =
     /\b(f+u+c+k\w*|s+h+i+t+\w*|b+i+t+c+h\w*|a+s+s+h+o+l+e\w*|d+i+c+k\w*|p+u+s+s+y\w*|c+u+n+t\w*|n+i+g+g+\w*|m+o+t+h+e+r+f+u+c+k\w*|b+a+s+t+a+r+d\w*|w+h+o+r+e\w*|s+l+u+t\w*)/gi;
-  window.cleanWords = t => (S.hideExplicit && t ? t.replace(BAD, w => w[0] + '*'.repeat(w.length - 1)) : t);
+  const stars = w => w[0] + '*'.repeat(w.length - 1);
+  window.cleanWords = t =>
+    S.hideExplicit && t ? t.replace(BAD, stars).replace(BAD2, (_, before, w) => before + stars(w)) : t;
 })();

@@ -20,9 +20,10 @@ Set-Content extension\version.json $json -NoNewline
 & "$PSScriptRoot\build-apk.ps1" -Release
 $apk = "$root\android\build\lyricdock-v$Version.apk"
 Copy-Item "$root\android\build\lite\lyricdock.apk" $apk -Force
-# Windows helper (Tauri): same version, attached to the release as a portable exe.
+# Windows helper (Tauri): same version, attached to the release as a portable exe. (Cargo.toml's one counts: the helper runs
+# the installer scripts of that tag. Either kind of quotes: the formatter changed them once, and it stayed behind.)
 (Get-Content "$root\helper\src-tauri\tauri.conf.json" -Raw) -replace '"version": "[\d.]+"', """version"": ""$Version""" | Set-Content "$root\helper\src-tauri\tauri.conf.json" -NoNewline
-(Get-Content "$root\helper\src-tauri\Cargo.toml" -Raw) -replace '(?m)^version = "[\d.]+"', "version = `"$Version`"" | Set-Content "$root\helper\src-tauri\Cargo.toml" -NoNewline
+(Get-Content "$root\helper\src-tauri\Cargo.toml" -Raw) -replace '(?m)^version = ["''][\d.]+["'']', "version = `"$Version`"" | Set-Content "$root\helper\src-tauri\Cargo.toml" -NoNewline
 Push-Location "$root\helper\src-tauri"; & "$env:USERPROFILE\.cargo\bin\cargo.exe" build --release; if ($LASTEXITCODE) { Pop-Location; throw 'helper build failed' }; Pop-Location
 $helperExe = "$root\android\build\LyricDock-Helper-v$Version.exe"
 Copy-Item "$root\helper\src-tauri\target\release\lyricdock-helper.exe" $helperExe -Force

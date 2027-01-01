@@ -153,6 +153,7 @@ async function spotifySearch(req, env, ctx) {
   const r = await fetch(`https://api.spotify.com/v1/search?type=track&limit=10&q=${encodeURIComponent(q)}`, {
     headers: { authorization: `Bearer ${spToken.v}` },
   }).catch(() => null);
+  if (r?.status === 401) spToken.exp = 0; // withdrawn early: the next search asks for a new one
   if (!r?.ok) return out(`{"error":"spotify ${r?.status ?? 'unreachable'}"}`, 502);
   const body = JSON.stringify(
     ((await r.json()).tracks?.items ?? []).map(it => ({

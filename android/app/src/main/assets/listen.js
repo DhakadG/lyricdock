@@ -513,7 +513,7 @@ const Listen = (() => {
     want = kind;
     // a source picked by hand would keep the screen: tapping Listen is a choice too, undone by Stop
     if (!['auto', 'listen'].includes(Settings.S.source)) {
-      before = Settings.S.source;
+      keep(Settings.S.source);
       Settings.set('source', 'listen', false);
     }
     song = null;
@@ -528,7 +528,21 @@ const Listen = (() => {
     return true;
   }
 
-  let before = null; // the source picked by hand before Listen took the screen
+  // The source picked by hand before Listen took the screen. Written down: the app can be closed while it listens, and
+  // would come back following an ear that is no longer there.
+  const BEFORE = 'dock:listenBefore';
+  let before = null;
+  function keep(src) {
+    before = src;
+    try {
+      src ? localStorage.setItem(BEFORE, src) : localStorage.removeItem(BEFORE);
+    } catch (e) {}
+  }
+  try {
+    const was = localStorage.getItem(BEFORE);
+    if (was && Settings.S.source === 'listen') Settings.set('source', was, false);
+    keep(null);
+  } catch (e) {}
   function stop(msg) {
     want = '';
     song = null;
@@ -536,7 +550,7 @@ const Listen = (() => {
     inflight = false;
     clearInterval(waiting);
     if (before && Settings.S.source === 'listen') Settings.set('source', before, false);
-    before = null;
+    keep(null);
     ear.stop();
     clearInterval(beat);
     clock.pause();

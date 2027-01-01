@@ -332,6 +332,9 @@ const Web = (() => {
         repeat: state.repeat,
       });
       delay = s.is_playing ? 1000 : 3000;
+      // Nobody looks (another app in front, the screen off): three seconds apart, but on time for the next song. The clock
+      // and the lyrics on the lock screen run on their own in between.
+      if (document.hidden && s.is_playing) delay = Math.max(1000, Math.min(3000, it.duration_ms - s.progress_ms + 400));
     } else if (r) {
       state = { playing: false };
       delay = 5000;
@@ -348,6 +351,7 @@ const Web = (() => {
   };
 
   addEventListener('online', () => wanted && kick());
+  document.addEventListener('visibilitychange', () => !document.hidden && wanted && kick());
 
   // Spotify's queue trails a song change by a moment: asked too early it is still the old song's, and its "next" is the
   // song now playing. Only the answer that belongs to t counts.
@@ -411,6 +415,7 @@ const Web = (() => {
   const ORDERED = new Set(['next', 'prev', 'seek', 'toggle']);
   let line = Promise.resolve(),
     inLine = 0,
+    askName = 0,
     refused = 0; // a refused command calls off the skips already waiting behind it: they would land anywhere
   const control = (cmd, arg) => {
     if (!ORDERED.has(cmd)) return run(cmd, arg);
@@ -799,7 +804,8 @@ const Web = (() => {
     busy: () => busy || !!pending,
     userId: () => (loggedIn() ? (tok.uid ?? null) : null),
     refreshUserId: async () => {
-      if (loggedIn() && !tok.name) {
+      if (loggedIn() && !tok.name && Date.now() > askName) {
+        askName = Date.now() + 60000; // (called every few seconds: an account Spotify won't name is not asked each time)
         const r = await api('GET', '/me');
         if (r?.json?.id) {
           tok.uid = r.json.id;
@@ -844,12 +850,13 @@ const Lrclib = (() => {
     const search = q =>
       json(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, []).then(h => (Array.isArray(h) ? h : []));
     // Exact match first (title + artist + album + length, LRCLIB's own lookup), then searches from strict to loose.
-    const exact = dur
-      ? await json(
-          `https://lrclib.net/api/get?${new URLSearchParams({ track_name: t.title || '', artist_name: first, album_name: t.album || '', duration: Math.round(dur) })}`,
-          null,
-        )
-      : null;
+    const look = artist =>
+      json(
+        `https://lrclib.net/api/get?${new URLSearchParams({ track_name: t.title || '', artist_name: artist, album_name: t.album || '', duration: Math.round(dur) })}`,
+        null,
+      );
+    // (other players give one text for all artists: "Tyler, The Creator" is one name, so the whole of it is tried too)
+    const exact = dur ? ((await look(first)) ?? (t.artist && t.artist !== first ? await look(t.artist) : null)) : null;
     // A search finds the words anywhere - a cover, another song of the artist, somebody else's song of that name - so its
     // hits must be this song by name too, not only by length. Synced lyrics must match the length closely; plain text can
     // be a little further off (another edit of the song).

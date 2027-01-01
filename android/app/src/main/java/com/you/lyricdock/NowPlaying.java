@@ -6,7 +6,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
@@ -21,9 +20,6 @@ import android.widget.RemoteViews;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 
 // Home-screen widgets (docs/widgets-plan.md). The page pushes the shared now-playing state
 // (Dock.nowPlaying, JSON:
@@ -184,7 +180,7 @@ final class NowPlaying implements Runnable {
         v.setTextViewText(R.id.w_artist, s.optString("artist"));
         v.setImageViewResource(
                 R.id.w_play,
-                playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
+                playing ? R.drawable.w_pause : R.drawable.w_play);
         long dur = s.optLong("durMs"),
                 pos =
                         s.optLong("posMs")
@@ -302,12 +298,7 @@ final class NowPlaying implements Runnable {
         if (url.equals(artUrl)) return true;
         Bitmap b = null;
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(6000);
-            c.setReadTimeout(10000);
-            try (InputStream in = c.getInputStream()) {
-                b = BitmapFactory.decodeStream(in);
-            }
+            b = Http.picture(url, ART_PX);
             if (b != null)
                 b =
                         Bitmap.createScaledBitmap(

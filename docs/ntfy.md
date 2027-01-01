@@ -45,7 +45,7 @@ the same job on Durable Objects, inside the plan's included usage.
 | `GET /v1/health`             | `{"healthy":true}`, no token needed                                    |
 
 Not implemented, because LyricDock never used them: ntfy's web app, phone-app push (Firebase / UnifiedPush),
-attachments, users and ACLs, `/v1/stats`. There are no per-IP rate limits either: ntfy's limits were the problem
+attachments, users and ACLs, `/v1/stats`. There are no per-IP rate limits: ntfy's limits were the problem
 (HTTP 429 for a home behind one IP, see below), and the Worker's request budget is the only cap now.
 
 ### Why rate limits were removed

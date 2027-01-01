@@ -30,7 +30,23 @@ public class PlayerWatch extends NotificationListenerService
     static volatile PlayerWatch on;
     // The cover, served to the page at ART_URL (PageClient): the page only takes https covers.
     static final String ART_URL = "https://video.lyricdock.app/art/";
-    static volatile byte[] art;
+    private static Bitmap artOf;
+    private static byte[] art;
+
+    // Encoded when the page asks, on its loader thread: on the main one it held up every new song on slow phones.
+    static synchronized byte[] art() {
+        try {
+            if (art == null && artOf != null) art = jpeg(artOf);
+        } catch (Exception | OutOfMemoryError gone) { // the player took its picture back
+        }
+        artOf = null;
+        return art;
+    }
+
+    private static synchronized void setArt(Bitmap bm) {
+        artOf = bm;
+        art = null;
+    }
 
     private final PlayerCb cb = new PlayerCb(this);
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -273,7 +289,7 @@ public class PlayerWatch extends NotificationListenerService
                 sentDur = dur > 0;
                 if (song || (bm != null && !sentArt)) {
                     sentArt = bm != null;
-                    art = bm == null ? null : jpeg(bm);
+                    setArt(bm);
                     artN++;
                 }
                 sentKey = key;
@@ -286,7 +302,7 @@ public class PlayerWatch extends NotificationListenerService
                 t.put("a1", artist.split(",|&| feat\\.| x ")[0].trim());
                 t.put("album", album);
                 if (dur > 0) t.put("dur", dur);
-                if (art != null) t.put("art", ART_URL + artN + ".jpg");
+                if (sentArt) t.put("art", ART_URL + artN + ".jpg");
                 t.put("app", pkg);
                 t.put("appName", label(pkg));
                 a.phone(t.toString());

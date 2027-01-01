@@ -68,3 +68,21 @@ test('score: same name needs the artist and a length within 3 s', () => {
     ) >= 0,
   );
 });
+
+test('a bracket in the words is not the start of a time stamp', () => {
+  const l = yrc(
+    ['[0,900](0,400,0)Stay (400,500,0)(ooh)', '[1000,500](1000,500,0)b', '[2000,500](2000,500,0)c'].join('\n'),
+    want,
+  );
+  assert.deepEqual(
+    l.lines[0].w.map(w => w.s),
+    ['Stay', '(ooh)'],
+  );
+});
+
+test('credits go, lines that only look like them stay', () => {
+  const t = s => lrc(`[00:01.00]${s}\n[00:02.00]a\n[00:03.00]b\n[00:04.00]c`, want).lines.length;
+  for (const s of ['作曲 : Max Martin', 'Lyrics by: Abel', 'Produced by: Oscar', 'Mixing: Serban', 'Written by：X'])
+    assert.equal(t(s), 3, s);
+  for (const s of ['Baby: come back', 'Remixed heart: beat', 'I said: hello']) assert.equal(t(s), 4, s);
+});

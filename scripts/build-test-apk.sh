@@ -10,12 +10,22 @@ tools=${LYRICDOCK_TOOLS:-$HOME/.cache/lyricdock-tools} key=${LYRICDOCK_TEST_KEY:
 app=$root/android/app/src/main out=$root/android/build/test pkg=com.you.lyricdock.test
 jdk=$(java -XshowSettings:properties -version 2>&1 | sed -n 's/.*java\.home = //p')
 mkdir -p "$tools" "$(dirname "$apk")"
-get() { [ -s "$tools/$1" ] || { curl -fsSL --retry 5 --retry-delay 5 -o "$tools/$1.part" "$2" && mv "$tools/$1.part" "$tools/$1"; }; }
+get() { # name, address, SHA-256: what goes into the app is what was looked at, wherever it comes from
+  [ -s "$tools/$1" ] || { curl -fsSL --retry 5 --retry-delay 5 -o "$tools/$1.part" "$2" && mv "$tools/$1.part" "$tools/$1"; }
+  echo "$3  $tools/$1" | sha256sum -c --status || {
+    echo "$1: wrong checksum (delete $tools/$1 and try again)" >&2
+    exit 1
+  }
+}
 mvn=https://repo1.maven.org/maven2
-get android.jar $mvn/org/robolectric/android-all/14-robolectric-10818077/android-all-14-robolectric-10818077.jar
-get websocket.jar $mvn/org/java-websocket/Java-WebSocket/1.5.7/Java-WebSocket-1.5.7.jar
-get slf4j.jar $mvn/org/slf4j/slf4j-api/2.0.6/slf4j-api-2.0.6.jar
-get r8.jar https://storage.googleapis.com/r8-releases/raw/8.7.18/r8lib.jar
+get android.jar $mvn/org/robolectric/android-all/14-robolectric-10818077/android-all-14-robolectric-10818077.jar \
+  6be2218c6a53fe3c57bc22ebdc723edcb7270a8a6f187545708aa5c0ed813977
+get websocket.jar $mvn/org/java-websocket/Java-WebSocket/1.5.7/Java-WebSocket-1.5.7.jar \
+  28d8392a882660e636603c0a72d3e1ed5da1993210214645754e93655c0d806a
+get slf4j.jar $mvn/org/slf4j/slf4j-api/2.0.6/slf4j-api-2.0.6.jar \
+  2f2a92d410b268139d7d63b75ed25e21995cfe4100c19bf23577cfdbc8077bda
+get r8.jar https://storage.googleapis.com/r8-releases/raw/8.7.18/r8lib.jar \
+  58366f77067207c39a17d469de7b05701d2877212a9c55201bcb0af43e59e903
 
 rm -rf "$out" && mkdir -p "$out/gen" "$out/classes" "$out/libs"
 IFS=. read -r a b c <<< "$ver"

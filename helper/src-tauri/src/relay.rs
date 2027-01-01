@@ -6,21 +6,27 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tungstenite::Message;
 
 pub const PORT: u16 = 8977;
-type Subs = Arc<Mutex<HashMap<String, Vec<Sender<String>>>>>;
+type Subs = Arc<Mutex<HashMap<String, Vec<(u64, Sender<String>)>>>>;
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
+static NEXT: AtomicU64 = AtomicU64::new(1); // subscribers and messages, numbered
 static OPEN: AtomicUsize = AtomicUsize::new(0); // connections being served (each has a thread)
 const MAX_OPEN: usize = 64; // a home needs a handful; a flood from the LAN can't exhaust the helper's threads
 
 pub fn running() -> bool {
     RUNNING.load(Ordering::SeqCst)
+}
+
+/// Turned off: open connections end at their next message or keepalive, too.
+pub fn stopping() -> bool {
+    STOP.load(Ordering::SeqCst)
 }
 
 pub fn start() -> Result<(), String> {
@@ -149,11 +155,12 @@ fn handle(mut s: TcpStream, subs: Subs) -> std::io::Result<()> {
     {
         let mut ws = tungstenite::accept(s).map_err(|e| std::io::Error::other(e.to_string()))?;
         let (tx, rx) = channel();
+        let me = NEXT.fetch_add(1, Ordering::SeqCst);
         subs.lock()
             .unwrap()
             .entry(topic.clone())
             .or_default()
-            .push(tx);
+            .push((me, tx));
         let _ = ws.send(Message::text(format!(
             r#"{{"event":"open","topic":"{topic}"}}"#
         )));
@@ -165,8 +172,16 @@ fn handle(mut s: TcpStream, subs: Subs) -> std::io::Result<()> {
                 }
                 Err(_) => break,
             };
-            if ws.send(Message::text(m)).is_err() {
+            if stopping() || ws.send(Message::text(m)).is_err() {
                 break;
+            }
+        }
+        // Gone: out of the list (a topic nobody publishes to again would keep it for good).
+        let mut all = subs.lock().unwrap();
+        if let Some(v) = all.get_mut(&topic) {
+            v.retain(|(id, _)| *id != me);
+            if v.is_empty() {
+                all.remove(&topic);
             }
         }
         return Ok(());
@@ -193,7 +208,14 @@ fn handle(mut s: TcpStream, subs: Subs) -> std::io::Result<()> {
             );
         }
     };
-    let headers = String::from_utf8_lossy(&buf[..body_at]).to_ascii_lowercase();
+    // The look above sees the first 4 KB at most: a web page could push its Origin past that with a long address, and
+    // then press the play buttons here. Now all of the headers are in.
+    let whole = String::from_utf8_lossy(&buf[..body_at]).to_string();
+    let org = origin(&whole);
+    if !origin_ok(org.as_deref()) {
+        return reply(&mut s, "403 Forbidden", "", None);
+    }
+    let headers = whole.to_ascii_lowercase();
     let len: usize = headers
         .lines()
         .find_map(|l| {
@@ -235,9 +257,9 @@ fn handle(mut s: TcpStream, subs: Subs) -> std::io::Result<()> {
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let msg = serde_json::json!({ "id": format!("{:x}", now ^ body.len() as u64), "time": now, "event": "message", "topic": topic, "message": body }).to_string();
+            let msg = serde_json::json!({ "id": format!("{now:x}-{:x}", NEXT.fetch_add(1, Ordering::SeqCst)), "time": now, "event": "message", "topic": topic, "message": body }).to_string();
             if let Some(v) = subs.lock().unwrap().get_mut(&topic) {
-                v.retain(|tx| tx.send(msg.clone()).is_ok());
+                v.retain(|(_, tx)| tx.send(msg.clone()).is_ok());
             }
             reply(&mut s, "200 OK", &msg, org.as_deref())
         }

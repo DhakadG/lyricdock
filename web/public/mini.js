@@ -300,7 +300,10 @@ body.mini.wide #mb{left:calc(var(--aw) + var(--g) * 2)}body.mini.wide #mNav{grid
     addEventListener('resize', fit);
     fit();
     wake();
+    let tick = 0;
     (function frame() {
+      // 15 looks a second are plenty for a bar and a clock; paused, 4 are.
+      if (tick++ % (P.playing || drag ? 4 : 15)) return requestAnimationFrame(frame);
       // Big cover: "Artist • Album · Year" under the title, like Better Lyrics' window.
       const al = B.contains('wide') ? $('album').textContent : '';
       const t = $('title').textContent,

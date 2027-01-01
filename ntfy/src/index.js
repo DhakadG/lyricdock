@@ -139,6 +139,8 @@ export default {
     const stub = env.TOPIC.getByName(r.topic);
 
     if (!r.kind && (req.method === 'POST' || req.method === 'PUT')) {
+      if (+req.headers.get('content-length') > MAX_BODY * 4)
+        return reply('{"error":"message too large"}\n', 'application/json', 413); // not worth reading
       const text = await req.text();
       if (text.length > MAX_BODY) return reply('{"error":"message too large"}\n', 'application/json', 413);
       const m = await stub.publish(r.topic, text, keep(owner(req, env), req.headers.get('cache')));

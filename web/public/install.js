@@ -183,20 +183,20 @@
     el.innerHTML = `<div class="ig-card" role="dialog" aria-modal="true" aria-labelledby="igT"><img src="icons/icon-192.png" alt="">
       <h2 id="igT">Add LyricDock to your ${where === 'app' ? 'computer' : where}</h2><ol>${steps.map(s => `<li>${s}</li>`).join('')}</ol>
       <button class="ig-done">Got it</button></div>`;
+    const before = document.activeElement;
+    const esc = e => e.key === 'Escape' && close();
     const close = () => {
+      removeEventListener('keydown', esc);
       el.classList.remove('on');
       setTimeout(() => el.remove(), 320);
+      before?.focus?.();
     };
     el.onclick = e => {
       if (e.target === el || e.target.closest('.ig-done')) close();
     };
-    addEventListener('keydown', function esc(e) {
-      if (e.key === 'Escape') {
-        close();
-        removeEventListener('keydown', esc);
-      }
-    });
+    addEventListener('keydown', esc);
     document.body.append(el);
+    el.querySelector('.ig-done').focus({ preventScroll: true });
     requestAnimationFrame(() => el.classList.add('on'));
   }
   window.lyricdockInstall = () => (deferred ? promptInstall() : showGuide(), true);

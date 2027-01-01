@@ -92,6 +92,7 @@ class Updater implements Runnable {
                             PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             p.setAppPackageName(app.getPackageName());
             int id = pi.createSession(p);
+            boolean sent = false;
             try (PackageInstaller.Session s = pi.openSession(id)) {
                 try (InputStream in = new FileInputStream(f);
                         OutputStream out = s.openWrite("lyricdock.apk", 0, f.length())) {
@@ -106,6 +107,9 @@ class Updater implements Runnable {
                         PendingIntent.getBroadcast(
                                         app, id, new Intent(app, InstallReceiver.class), flags)
                                 .getIntentSender());
+                sent = true;
+            } finally {
+                if (!sent) pi.abandonSession(id); // else Android keeps the half-written copy on the phone
             }
             report("installing", tag);
     }

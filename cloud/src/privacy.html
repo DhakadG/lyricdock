@@ -21,7 +21,7 @@
       <h1>
         <a href="/">Lyric<span>Dock</span></a> privacy policy
       </h1>
-      <p>Effective 8 October 2026.</p>
+      <p>Effective 1 January 2027.</p>
 
       <p>
         LyricDock shows word-synced lyrics, album art and playback controls for what you play on Spotify, on a phone, a
@@ -33,10 +33,13 @@
       <h2>The short version</h2>
       <ul>
         <li>LyricDock does not sell, rent or share your data, show ads, or build profiles of you.</li>
-        <li>Your Spotify sign-in stays on your device. LyricDock's servers never see it.</li>
         <li>
-          Google sign-in only tells LyricDock your name, email address and profile picture, to let you into the apps. It
-          isn't stored in a database.
+          Your settings and your Spotify sign-in are kept encrypted in your LyricDock account, so your other screens
+          start set up. You can limit this or turn it off in the app.
+        </li>
+        <li>
+          Google sign-in only tells LyricDock your name, email address and profile picture, to let you into the apps and
+          to find your own synced settings.
         </li>
         <li>
           The apps send anonymous usage data (no name, no email, no IP address), deleted after about three months.
@@ -57,15 +60,16 @@
           other Google data.
         </li>
         <li>
-          <strong>How it's used:</strong> only to let you into the apps and their album-art service, to show who is
-          signed in, and to check that an account is allowed into the admin pages.
+          <strong>How it's used:</strong> only to let you into the apps and their lyrics and album-art services, to show
+          who is signed in, to find your synced settings (stored under your Google account ID), and to check that an
+          account is allowed into the admin pages.
         </li>
         <li>
           <strong>Where it's kept:</strong> in a signed cookie in your browser (<code>__Secure-ld_sso</code>) that
           expires 14 days after you last used LyricDock, and in a signed sign-in token in the app's storage on your
-          device, which expires 90 days after you last used the app. LyricDock keeps no database of users. A second
-          cookie (<code>__Host-ld_st</code>) lives for at most 10 minutes while you sign in, to protect the sign-in from
-          forgery.
+          device, which expires 90 days after you last used the app. LyricDock keeps no list of users' names or email
+          addresses. A second cookie (<code>__Host-ld_st</code>) lives for at most 10 minutes while you sign in, to
+          protect the sign-in from forgery.
         </li>
         <li>
           <strong>Sharing:</strong> none. Google user data is never sold, transferred to others, used for advertising,
@@ -85,8 +89,11 @@
           <strong>Following your Spotify account</strong> ("Sign in with Spotify"):
           <ul>
             <li>You sign in with your own Spotify developer app (your Client ID).</li>
-            <li>The sign-in tokens are stored only on your device, in the app or browser storage.</li>
-            <li>Requests go straight from your device to Spotify; LyricDock's servers are never involved.</li>
+            <li>
+              The sign-in tokens are stored on your device, in the app or browser storage, and, while account sync is
+              on, encrypted in your LyricDock account (see "Account sync").
+            </li>
+            <li>Requests for your account go straight from your device to Spotify, not through LyricDock's servers.</li>
             <li>
               LyricDock reads what is playing, your queue, recently played, library and playlists, and sends the
               controls you press (play, skip, volume, like). It does this only to show and control your music.
@@ -114,6 +121,21 @@
         You can remove LyricDock's access to Spotify at any time at
         <a href="https://www.spotify.com/account/apps/">spotify.com/account/apps</a>.
       </p>
+
+      <h2>Account sync</h2>
+      <p>
+        So that a new screen starts set up, the apps save your settings, the keys you entered (Spicy Lyrics, YouTube,
+        your Spotify Client ID) and your Spotify sign-in to your LyricDock account on LyricDock's cloud. It is one
+        encrypted record per account, replaced each time something changes and read only by screens signed in with the
+        same Google account.
+      </p>
+      <ul>
+        <li>
+          In <strong>Settings → Account → Sync with your LyricDock account</strong> you can choose to sync only the keys
+          and the Spotify sign-in, or nothing.
+        </li>
+        <li>Turning it off stops further saving. To have the saved record deleted, write to the address above.</li>
+      </ul>
 
       <h2>Anonymous usage data</h2>
       <p>
@@ -158,11 +180,23 @@
 
       <h2>Other services the apps contact</h2>
       <p>
-        To do their job, the apps contact these services directly from your device. Each has its own privacy policy.
+        To do their job, the apps contact these services, directly from your device unless it says otherwise. Each has
+        its own privacy policy.
       </p>
       <ul>
         <li><strong>LRCLIB</strong> (lyrics): the song's title, artist, album and length.</li>
-        <li><strong>Spicy Lyrics API</strong> (lyrics): only if you add your own key; the Spotify track ID.</li>
+        <li>
+          <strong>Spicy Lyrics API</strong> (lyrics): the Spotify track ID, sent through LyricDock's server, or directly
+          from your device if you add your own key.
+        </li>
+        <li>
+          <strong>NetEase Cloud Music, QQ Music and Kugou</strong> (lyrics): the song's title and artist, sent through
+          LyricDock's server, so they don't see your device.
+        </li>
+        <li>
+          <strong>Spotify's catalogue search</strong>: for songs known only by name, the title and artist, sent through
+          LyricDock's server without your account.
+        </li>
         <li>
           <strong>Apple Music's public catalogue</strong> (album art and animated covers): reached through LyricDock's
           cloud with the artist and album names.
@@ -182,8 +216,9 @@
 
       <h2>Data kept on your device</h2>
       <p>
-        Your settings, the pairing code, your LyricDock and Spotify sign-in tokens, and saved lyrics and animated covers
-        (for offline use and fewer downloads) stay in the app's or browser's storage on your device.
+        Besides what account sync saves, your settings, the pairing code, your LyricDock and Spotify sign-in tokens, and
+        saved lyrics and animated covers (for offline use and fewer downloads) stay in the app's or browser's storage on
+        your device.
       </p>
       <ul>
         <li>Clear the saved lyrics and covers in <strong>Settings → Storage</strong>.</li>
