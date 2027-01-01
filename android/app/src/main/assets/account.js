@@ -57,7 +57,7 @@ const Account = (() => {
 <p>One step with your Google account${web ? '' : " in your phone's browser"}. LyricDock only gets your name, email and picture.</p>
 <button class="si-go">${GOOGLE}<span>Sign in with Google</span></button><div class="si-msg" role="status"></div>
 <button class="si-alt" hidden>Use another account</button>
-<p class="si-f">lyricdock.losthusky.qzz.io/privacy · /terms</p></div>`;
+<p class="si-f">Privacy and terms:<br>lyricdock.losthusky.qzz.io/privacy</p></div>`;
       gate.querySelector('.si-go').onclick = () => signIn();
       gate.querySelector('.si-alt').onclick = () => signIn(true);
       document.body.append(gate);

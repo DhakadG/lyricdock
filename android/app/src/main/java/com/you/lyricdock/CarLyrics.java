@@ -22,8 +22,8 @@ final class CarLyrics implements Runnable {
     private static final LinkedHashMap<String, List<CarLine>> found =
             new LinkedHashMap<String, List<CarLine>>();
     private static final LinkedHashMap<String, Long> asked = new LinkedHashMap<String, Long>();
-    private static final Pattern STAMP = Pattern.compile("\\[(\\d+):(\\d+(?:\\.\\d+)?)\\]"),
-            ROW = Pattern.compile("^((?:\\[\\d+:\\d+(?:\\.\\d+)?\\])+)\\s*(.*)");
+    private static final Pattern STAMP = Pattern.compile("\\[(\\d+):(\\d+(?:[.:]\\d+)?)\\]"),
+            ROW = Pattern.compile("^((?:\\[\\d+:\\d+(?:[.:]\\d+)?\\])+)\\s*(.*)");
 
     private final String id, title, artist, album;
     private final long dur;
@@ -140,13 +140,39 @@ final class CarLyrics implements Runnable {
         return o.isNull("syncedLyrics") ? "" : o.optString("syncedLyrics");
     }
 
+    private static String words(String s) {
+        return java.text.Normalizer.normalize(s.toLowerCase(java.util.Locale.ROOT), java.text.Normalizer.Form.NFD)
+                .replaceAll("(?<=\\p{IsLatin})\\p{M}+", "")
+                .replaceAll("[^\\p{L}\\p{M}\\p{N}]+", " ")
+                .trim();
+    }
+
+    private static boolean latin(String s) {
+        return s.matches("(?s).*\\p{IsLatin}.*");
+    }
+
+    // A search finds the words anywhere: somebody else's song of this name is no answer. Same rule as Match.same in
+    // phone.js (another script can't be compared: the length decides).
+    private boolean same(JSONObject o) {
+        String a = words(bare(title)), b = words(bare(o.optString("trackName")));
+        if (!a.isEmpty() && !b.isEmpty() && latin(a) == latin(b)
+                && !a.equals(b) && !a.startsWith(b + " ") && !b.startsWith(a + " ")) return false;
+        a = words(artist);
+        b = words(o.optString("artistName"));
+        if (a.isEmpty() || b.isEmpty() || latin(a) != latin(b)) return true;
+        for (String w : a.split(" "))
+            if (!w.matches("the|and|of|a|de|la|dj|mc|feat|ft|with|x") && (" " + b + " ").contains(" " + w + " "))
+                return true;
+        return false;
+    }
+
     // The synced version closest in length: over 5 s off is another recording.
     private String pick(JSONArray a) {
         String best = "";
         double off = 5;
         for (int i = 0; i < a.length(); i++) {
             JSONObject o = a.optJSONObject(i);
-            if (o == null || synced(o).isEmpty()) continue;
+            if (o == null || synced(o).isEmpty() || !same(o)) continue;
             double d = Math.abs(o.optDouble("duration", 0) - dur / 1000.0);
             if (d < off) {
                 off = d;
@@ -168,7 +194,7 @@ final class CarLyrics implements Runnable {
                         new CarLine(
                                 Math.round(
                                         (Integer.parseInt(t.group(1)) * 60
-                                                        + Double.parseDouble(t.group(2)))
+                                                        + Double.parseDouble(t.group(2).replace(':', '.')))
                                                 * 1000),
                                 0,
                                 m.group(2).trim()));

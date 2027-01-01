@@ -198,6 +198,7 @@
     for (const b of layer.querySelectorAll('button'))
       b.style.cssText =
         'font:600 3.6vmin system-ui;padding:2vmin 5vmin;border-radius:99px;border:0;color:#000;background:#fff';
+    layer.querySelector('.cal-ok').style.opacity = 0.35; // until there is an answer
     layer.querySelector('.cal-x').style.cssText += ';background:rgba(255,255,255,.18);color:#fff';
     document.body.append(layer);
     const res = layer.querySelector('.cal-res'),
@@ -227,6 +228,7 @@
       note.textContent =
         answer == null ? 'taps too uneven - keep tapping in rhythm' : `from ${d.length} taps, ±${spread | 0} ms`;
       ok.disabled = answer == null;
+      ok.style.opacity = ok.disabled ? 0.35 : 1;
     };
     layer.querySelector('.cal-x').onclick = () => layer.remove();
     ok.onclick = () => {
@@ -501,18 +503,24 @@
       document.body.classList.add('scrubbing');
       move(e);
     }, 350);
-    const cancel = () => clearTimeout(t);
+    const cancel = () => {
+      clearTimeout(t);
+      $('bar').removeEventListener('pointermove', drift);
+      $('bar').removeEventListener('pointerup', cancel);
+      $('bar').removeEventListener('pointercancel', cancel);
+    };
     const drift = m => {
-      if (!scrub && Math.hypot(m.clientX - x0, m.clientY - y0) > 10) {
-        cancel();
-        $('bar').removeEventListener('pointermove', drift);
-      }
+      if (!scrub && Math.hypot(m.clientX - x0, m.clientY - y0) > 10) cancel();
     };
     $('bar').addEventListener('pointermove', drift);
-    $('bar').addEventListener('pointerup', cancel, { once: true });
-    $('bar').addEventListener('pointercancel', cancel, { once: true });
+    $('bar').addEventListener('pointerup', cancel);
+    $('bar').addEventListener('pointercancel', cancel);
   });
-  const frac = e => Math.min(1, Math.max(0, e.clientX / innerWidth));
+  // (the bar stops short of rounded corners: measured on the bar itself, so the song lands where the finger is)
+  const frac = e => {
+    const r = $('bar').getBoundingClientRect();
+    return Math.min(1, Math.max(0, (e.clientX - r.left) / (r.width || 1)));
+  };
   function move(e) {
     if (!scrub) return;
     const f = frac(e);
@@ -526,6 +534,10 @@
     scrub = null;
     setTimeout(() => document.body.classList.remove('scrubbing'), 0);
     seek(Math.round(frac(e) * P.dur));
+  });
+  $('bar').addEventListener('pointercancel', () => {
+    scrub = null;
+    document.body.classList.remove('scrubbing');
   });
 
   // ---- up-next chip
@@ -619,14 +631,14 @@
     if (on === clockOn) return;
     clockOn = on;
     const b = document.body;
-    const flip = S.clockStyle === 'flip';
+    const flip = S.clockStyle === 'flip' || S.layout === 'clock';
     if (on) {
       b.classList.add('clock');
       if (flip) {
         Flip.mount($('clockScreen'));
         Flip.show();
       }
-      window.notice?.('Double-tap to go back · hold to change colour', 2200);
+      window.notice?.(flip ? 'Double-tap to go back · hold to change colour' : 'Tap to go back', 2200);
       return;
     }
     const go = () => {
@@ -663,7 +675,11 @@
     $('clkNext').style.display = S.clockCaption ? '' : 'none';
     if (wantClock) {
       const d = new Date();
-      $('clkTime').textContent = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      $('clkTime').textContent = d.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: S.clock24 !== '24',
+      });
       $('clkDate').textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
       $('clkNext').textContent = !P.id
         ? ''
@@ -806,7 +822,11 @@
   function load() {
     const v = view(),
       root = stack[0].which;
-    document.querySelectorAll('#listTabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === root));
+    document.querySelectorAll('#listTabs button').forEach(b => {
+      const on = b.dataset.tab === root;
+      b.classList.toggle('on', on);
+      if (on) b.scrollIntoView({ block: 'nearest', inline: 'center' }); // narrow screens: the tabs scroll sideways
+    });
     $('listPanel').classList.toggle('deep', stack.length > 1);
     $('listCrumb').textContent = stack.length > 1 ? v.title || '' : '';
     $('listBody').scrollTop = 0;
@@ -900,6 +920,13 @@
   try {
     lcache = JSON.parse(localStorage.getItem(LC)) || {};
   } catch (e) {}
+  window.forgetLists = () => {
+    lcache = {};
+    try {
+      localStorage.removeItem(LC);
+    } catch (e) {}
+    saveHist([]);
+  };
   const ckey = v => (v.which === 'search' ? null : `${v.which}|${v.uri || ''}`);
   const cached = v => {
     const k = ckey(v);
@@ -930,6 +957,9 @@
     if (m.which !== v.which || (v.uri && m.uri !== v.uri) || (v.which === 'search' && m.q !== v.q)) return; // stale answer
     const out = v.which === 'search' ? $('liRes') : $('listBody');
     if (!out) return;
+    // Spotify didn't answer: what is on screen from last time is better than an error in its place.
+    if (m.error && viewData?.cached && items.length && v.which !== 'queue' && v.which !== 'devices')
+      return window.notice?.(m.error);
     if (!m.cached && cacheSave(v, m) && viewData?.cached) {
       viewData = { ...m };
       return;
@@ -1115,6 +1145,14 @@
           ? `Couldn't switch device: ${m.error || 'failed'} - open Spotify on it once, then try again`
           : `Couldn't do that: ${m.error || 'failed'}`,
       );
+    if (m.ok === false && viewData) {
+      viewData.cached = false; // the list as it really is must be drawn again, even if it looks unchanged
+      const i = items.findIndex(x => x.uri === m.uri);
+      if (i >= 0 && ['like', 'unlike'].includes(m.cmd)) {
+        items[i].liked = m.cmd === 'unlike';
+        $('listBody').querySelector(`.li[data-i="${i}"] button[data-a=like]`)?.classList.toggle('on', items[i].liked);
+      }
+    }
     if (view().which === 'queue' && ['queueRemove', 'queueTop', 'queueAdd'].includes(m.cmd))
       setTimeout(() => request(view()), 350);
     // A move is already drawn; the refresh shows Spotify's own order (or puts the row back when it failed).
@@ -3111,10 +3149,13 @@
         </div>`,
       // Three steps that mirror Spotify's own pages (developer dashboard -> Create app -> Basic Information), every value
       // with its own Copy button, and the questions people actually hit underneath.
-      web: () => `<div class="su-side">${back}<h1>Sign in with Spotify</h1><p>Spotify lets LyricDock in only through an app you register. It's free, takes a few minutes, and needs no secret.</p>
+      web: () => (
+        (wstep ||= S.spClientId ? 3 : 1),
+        `<div class="su-side">${back}<h1>Sign in with Spotify</h1><p>Spotify lets LyricDock in only through an app you register. It's free, takes a few minutes, and needs no secret.</p>
           <div class="su-tabs">${['Account', 'Create app', 'Client ID'].map((t, i) => `<button data-a="w${i + 1}" class="${wstep === i + 1 ? 'on' : ''}"><i>${i + 1}</i>${t}</button>`).join('')}</div></div>
-        <div class="su-main">${wsteps[(wstep ||= S.spClientId ? 3 : 1)]()}
-          <details class="su-faq"><summary>Questions</summary>${FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</details></div>`,
+        <div class="su-main">${wsteps[wstep]()}
+          <details class="su-faq"><summary>Questions</summary>${FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</details></div>`
+      ),
       pc: () => `<div class="su-side">${back}<h1>Use Spotify on your computer</h1><p>Spotify desktop with the LyricDock extension: ${link('https://github.com/DhakadG/lyricdock#readme', 'how to install it')}.</p></div>
         <div class="su-main"><ol class="su-steps">
             <li>In Spotify, click the <b>LyricDock</b> button</li>
@@ -3189,6 +3230,7 @@
       draw();
       document.body.append(el);
     }
+    const isForced = () => forced;
     function close() {
       el?.remove();
       el = null;
@@ -3270,9 +3312,44 @@
       },
       close,
       isOpen: () => !!el,
+      // Android's back button: from a step to the choice, then away (the first set-up stays until skipped or done).
+      back: () => {
+        if (!el) return false;
+        if (view !== 'home') {
+          view = 'home';
+          draw();
+          return true;
+        }
+        if (!isForced()) return false;
+        close();
+        return true;
+      },
     };
   })();
   window.Setup = setup;
+  // Android's back button (MainActivity.onBackPressed): closes what is open, topmost first. false = nothing was, so the
+  // app goes to the background.
+  window.dockBack = () => {
+    const b = document.body.classList;
+    if (document.getElementById('signin')) return false;
+    if (b.contains('news-open')) return (b.remove('news-open'), true);
+    const cal = document.querySelector('.cal-x');
+    if (cal) return (cal.click(), true);
+    if (setup.back()) return true;
+    if (b.contains('settings-open')) return (Settings.close(), true);
+    if (quickOpen()) return (closeQuick(), true);
+    if (b.contains('lists-open')) {
+      if (stack.length > 1) $('listBack').onclick();
+      else b.remove('lists-open');
+      return true;
+    }
+    if (clockOn && S.layout !== 'clock') {
+      clockDismissedAt = Date.now();
+      setClock(false);
+      return true;
+    }
+    return false;
+  };
   let mediaKey = null;
   const nativeMedia = typeof window.Dock?.mediaSong === 'function';
   function hardware(h) {

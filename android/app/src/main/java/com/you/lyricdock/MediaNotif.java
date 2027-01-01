@@ -28,6 +28,7 @@ class MediaNotif implements Runnable {
     static MediaSession session;
     private static String lastArtUrl = "";
     private static Bitmap lastArt;
+    private static long artRetryAt;
     private static android.os.Handler h;
     private static MediaNotif latest;
     private final MainActivity app;
@@ -209,7 +210,9 @@ class MediaNotif implements Runnable {
     private Bitmap cover() {
         if (art == null || !art.startsWith("https://")) return null;
         synchronized (MediaNotif.class) {
-            if (art.equals(lastArtUrl)) return lastArt;
+            if (art.equals(lastArtUrl)
+                    && (lastArt != null || android.os.SystemClock.elapsedRealtime() < artRetryAt))
+                return lastArt;
         }
         Bitmap b = null;
         try {
@@ -226,6 +229,7 @@ class MediaNotif implements Runnable {
         synchronized (MediaNotif.class) {
             lastArtUrl = art;
             lastArt = b;
+            artRetryAt = android.os.SystemClock.elapsedRealtime() + 15000; // failed: not with every line
         }
         return b;
     }

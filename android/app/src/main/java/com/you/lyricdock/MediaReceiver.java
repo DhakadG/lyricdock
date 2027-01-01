@@ -15,6 +15,12 @@ public class MediaReceiver extends BroadcastReceiver {
             a.mediaCmd(intent.getStringExtra("cmd"));
             return;
         }
+        // Without the page: straight to the player on this phone, if there is one (music from other apps).
+        String cmd = intent.getStringExtra("cmd");
+        if (cmd != null && PlayerWatch.song() != null) {
+            PlayerWatch.cmd(cmd, 0);
+            return;
+        }
         try {
             ctx.startActivity(
                     new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

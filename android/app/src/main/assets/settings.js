@@ -2115,6 +2115,9 @@ const Settings = (() => {
     },
   };
 
+  // What a built-in preset puts back to its default first: the look, not this device's own (local: source, screen, sound).
+  const LOOK = Object.fromEntries(SCHEMA.filter(x => x.k && !x.local).map(x => [x.k, x.def]));
+
   // Section icons (24 x 24, 1.8 stroke), shared with Spotify's panel through schema().
   const ICONS = {
     layout: 'M3.5 4.5h17v15h-17zM9.5 4.5v15',
@@ -2198,6 +2201,17 @@ const Settings = (() => {
     } catch (e) {}
   };
   const notify = (k, v) => listeners.forEach(f => f(k, v));
+
+  // Keys and the Spotify Client ID are no look to reset: without the Client ID the Spotify sign-in stops working.
+  const OWN = ['apiKey', 'videoKey', 'spClientId'];
+  // A value from outside (an import, a preset, the desktop): only what the setting can really be, or the screen breaks on it.
+  const valid = (k, v) => {
+    const x = SCHEMA.find(s => s.k === k),
+      d = defaults[k];
+    if (typeof v !== typeof d || v === null || Array.isArray(v) !== Array.isArray(d)) return false;
+    if (x.opts) return x.opts.some(o => o[0] === v);
+    return typeof v !== 'number' || (v >= (x.min ?? -Infinity) && v <= (x.max ?? Infinity));
+  };
 
   // Every change is saved immediately - sliders included (not only on release).
   function set(k, v, rerender = true) {
@@ -2413,7 +2427,7 @@ const Settings = (() => {
       group('Built-in', Object.keys(BUILTIN), 'b:');
       if (names.length) group('Yours', names, 'u:');
       const pick = () =>
-        sel.value.startsWith('b:') ? { ...defaults, ...BUILTIN[sel.value.slice(2)] } : presets[sel.value.slice(2)];
+        sel.value.startsWith('b:') ? { ...LOOK, ...BUILTIN[sel.value.slice(2)] } : presets[sel.value.slice(2)];
       const btn = (label, fn) => {
         const b = el('button', 'sl-text-btn', label);
         b.onclick = fn;
@@ -2512,7 +2526,7 @@ const Settings = (() => {
     const c = el('div', 'sl-sp-control');
     c.append(control(x));
     row.append(lw, c);
-    if (c.querySelector('select')) row.classList.add('sl-sp-row--choice'); // narrow sheets stack these (no :has() on Chrome 99)
+    if (c.querySelector('select')) row.classList.add('sl-sp-row--choice', ...(x.desc ? ['has-desc'] : [])); // narrow sheets stack these (no :has() on Chrome 99)
     if (x.help) row.append(el('div', 'sl-sp-help', x.help)); // full row width, under the label + control
     if (x.k) row.dataset.row = x.k;
     return row;
@@ -2579,7 +2593,7 @@ const Settings = (() => {
       if (keys.length) {
         r = el('button', 'sl-group-reset', 'Reset');
         r.onclick = () => {
-          for (const k of keys) if (k !== 'apiKey') S[k] = defaults[k];
+          for (const k of keys) if (!OWN.includes(k)) S[k] = defaults[k];
           save();
           notify('*');
           render();
@@ -2618,15 +2632,16 @@ const Settings = (() => {
   };
   const close = () => document.body.classList.remove('settings-open');
   const reset = () => {
-    Object.assign(S, defaults, { apiKey: S.apiKey });
+    Object.assign(S, defaults, Object.fromEntries(OWN.map(k => [k, S[k]])));
     save();
     notify('*');
     render();
   };
   // Apply a whole settings object (preset or the desktop's last settings). Unknown keys are ignored.
   function load(obj) {
-    for (const k of Object.keys(defaults)) if (obj && k in obj && k !== 'apiKey') S[k] = obj[k];
-    if (obj?.apiKey && !S.apiKey) S.apiKey = obj.apiKey;
+    const o = fix({ ...obj, offsetV2: true }); // (layouts that were folded into others)
+    for (const k of Object.keys(defaults))
+      if (k in o && valid(k, o[k]) && (!OWN.includes(k) || (o[k] && !S[k]))) S[k] = o[k];
     fix(S);
     save();
     notify('*');
@@ -2658,12 +2673,7 @@ const Settings = (() => {
       }));
   // A change from the desktop panel: only known keys, and only values of the default's type.
   const setRemote = (k, v) => {
-    if (
-      k in defaults &&
-      typeof v === typeof defaults[k] &&
-      (x => !x.opts || x.opts.some(o => o[0] === v))(SCHEMA.find(x => x.k === k))
-    )
-      set(k, v);
+    if (k in defaults && valid(k, v)) set(k, v);
   };
 
   return {

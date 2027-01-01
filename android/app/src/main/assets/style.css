@@ -14,6 +14,7 @@
   --lop: 0.5;
   --blur: 1.2px;
   --acc: 255, 255, 255;
+  --acc-text: 255, 255, 255; /* the accent, light enough to read as lyrics (app.js accentFrom) */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --spring: cubic-bezier(0.34, 1.45, 0.64, 1);
   --lsize: calc(9vmin * var(--size));
@@ -32,6 +33,7 @@
 }
 body.no-accent {
   --acc: 255, 255, 255;
+  --acc-text: 255, 255, 255;
 }
 html,
 body {
@@ -3207,11 +3209,11 @@ body.scrubbing #bar::after {
 
 /* ---- lyric colouring */
 body.line-accent .ln {
-  --cs: var(--acc);
+  --cs: var(--acc-text);
 }
 body.duet .ln.opp {
-  --cs: var(--acc);
-  --cu: var(--acc);
+  --cs: var(--acc-text);
+  --cu: var(--acc-text);
 }
 /* Bright covers: a soft dark wash behind the lyrics (faded by the pane's own mask) instead of a text-shadow, which would show
    through the translucent letters as a smear. */
@@ -6060,4 +6062,89 @@ body.ui:not(.art-ctl):not(.layout-player):not(.layout-clock) #lyrics {
     height: 1px;
     background: var(--hair);
   } /* straight hairline, not the row's rounded edge */
+}
+
+/* ---- small things found going over every screen (2027-01) */
+/* The album is the quietest line everywhere: in the small badges it came out larger than the artist above it. */
+body.layout-cinema #album {
+  font-size: 2.1vmin;
+}
+body.layout-nowbar #album {
+  font-size: 2vmin;
+}
+/* Form controls don't inherit the page's font by themselves. */
+.sl-sp-select,
+.sl-input,
+.sl-text-btn,
+.li-search input {
+  font-family: var(--font, system-ui), system-ui, sans-serif;
+}
+#sreset.sure {
+  background: #ff453a;
+  color: #fff;
+}
+/* Now Bar, landscape: the sync pill sat on the song's pill. */
+@media (orientation: landscape) {
+  body.layout-nowbar #srcPill.has {
+    margin-top: -2.5vmin;
+  }
+}
+@media (orientation: portrait) {
+  /* Cover layouts: with the controls up the cover moves down from under the quick bar (showUi sets --art-dy). */
+  body.art-ctl #artbox {
+    transition: transform 0.55s var(--spring);
+  }
+  body.art-ctl.ui #artbox {
+    transform: translateY(var(--art-dy, 0));
+  }
+}
+@media (max-width: 500px) {
+  /* A list row stacks when its hint is long (the select left it a three-word column). */
+  #settings .sl-sp-row--choice.has-desc {
+    flex-wrap: wrap;
+  }
+  #settings .sl-sp-row--choice.has-desc :is(.sl-sp-label-wrap, .sl-sp-control) {
+    flex: 1 1 100%;
+  }
+  #settings .sl-sp-row--choice.has-desc .sl-sp-select {
+    width: 100%;
+    max-width: none;
+  }
+  /* Queue rows: four buttons left a song's name room for two words. */
+  .li-r {
+    gap: 0;
+  }
+  .li-r button {
+    width: 32px;
+  }
+  .li-r .li-grip {
+    width: 30px;
+  }
+}
+/* Narrow phones (360 px): the sheet's close button stays on the title's row. */
+@media (max-width: 400px) {
+  .sl-modal-header {
+    column-gap: 8px;
+  }
+  .sl-modal-header h1 {
+    font-size: 1.15rem;
+  }
+  .sl-modal-header .sl-text-btn {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+/* Tablets upright: the title beside the cover steps down from under the quick bar while the controls are up. */
+@media (orientation: portrait) and (min-aspect-ratio: 3/5) {
+  body.ui.side-ctl.qs-on #left {
+    transform: translateY(3.5vmin);
+  }
+}
+/* The narrowest phones (320 px): smaller still, so the header keeps to one row. */
+@media (max-width: 350px) {
+  .sl-modal-header .sl-text-btn {
+    padding-left: 7px;
+    padding-right: 7px;
+    font-size: 0.74rem;
+  }
 }

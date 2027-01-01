@@ -17,6 +17,7 @@ import android.provider.Settings;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -32,7 +33,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 // Also the UI-thread Runnable that hands queued bridge messages to the page, and the insets
 // listener
 // (no inner/anonymous classes - see DockServer).
-public class MainActivity extends Activity implements Runnable, View.OnApplyWindowInsetsListener {
+public class MainActivity extends Activity
+        implements Runnable, View.OnApplyWindowInsetsListener, ValueCallback<String> {
     WebView web;
     FrameLayout root;
     DockServer server;
@@ -719,6 +721,19 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
         }
     }
 
+    // Back closes what is open on the page (features.js dockBack); with nothing open the dock goes to the background. It
+    // used to end the app, also from inside Settings.
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (web != null) web.evaluateJavascript("!!(window.dockBack&&dockBack())", this);
+    }
+
+    @Override
+    public void onReceiveValue(String closed) {
+        if (!"true".equals(closed) && !isOwner()) moveTaskToBack(true);
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -742,7 +757,16 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
             if (server != null) server.stop(500);
         } catch (Exception ignored) {
         }
-        if (current == this) current = null;
+        if (current == this) {
+            current = null;
+            MediaNotif.set(this, new CarSong(), 0, 0); // its buttons would do nothing from now on
+        }
+        // The page would go on running without a screen, next to the new one's: both renewing the same Spotify sign-in.
+        try {
+            root.removeView(web);
+            web.destroy();
+        } catch (Exception ignored) {
+        }
         try {
             if (wifiLock != null) wifiLock.release();
         } catch (Exception ignored) {

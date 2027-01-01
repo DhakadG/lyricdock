@@ -101,7 +101,10 @@ function art(url) {
           if (ready.size > 12) ready.delete(ready.keys().next().value);
           return im;
         },
-        () => null,
+        () => {
+          arts.delete(url); // offline for a moment: the next ask tries again
+          return null;
+        },
       ),
     );
     if (arts.size > 12) arts.delete(arts.keys().next().value);
@@ -211,7 +214,12 @@ function accentFrom(cs) {
     g = Math.min(255, g * k);
     b = Math.min(255, b * k);
   }
-  document.documentElement.style.setProperty('--acc', `${r | 0}, ${g | 0}, ${b | 0}`);
+  const st = document.documentElement.style;
+  st.setProperty('--acc', `${r | 0}, ${g | 0}, ${b | 0}`);
+  // Lyrics in the accent sit on a background made from the same cover: mixed with white until they stand out from it.
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b,
+    w = luma < 200 ? (200 - luma) / (255 - luma) : 0;
+  st.setProperty('--acc-text', [r, g, b].map(c => (c + (255 - c) * w) | 0).join(', '));
 }
 
 function background(url, im) {
@@ -1051,16 +1059,25 @@ window.showUi = on => {
     // The controls take the title's place under the cover (it fades out), and the cover gives up only what's missing.
     // #meta's resting place: with the controls up it slides 3vmin down (style.css), and measuring it there (every later
     // showUi: a button tap, the web's mouse move) grew the cover again a moment after it had shrunk.
-    const box = $('artbox').getBoundingClientRect(),
-      w = box.width,
+    const shift = el => {
+      const t = getComputedStyle(el).transform;
+      return t && t !== 'none' ? new DOMMatrix(t).f : 0;
+    };
+    const r = $('artbox').getBoundingClientRect(),
+      moved = shift($('artbox')),
+      box = { top: r.top - moved, bottom: r.bottom - moved },
+      w = r.width,
       h = $('ctl').offsetHeight,
       gap = w * 0.04;
-    const mt = getComputedStyle($('meta')).transform,
-      my = mt && mt !== 'none' ? new DOMMatrix(mt).f : 0,
+    const my = shift($('meta')),
+      // Portrait: the quick bar hangs over the cover's top edge, so the cover moves down clear of it.
+      qs = innerHeight > innerWidth && S.qsEnabled ? $('qs') : null,
+      dy = qs ? Math.max(0, qs.offsetTop + qs.offsetHeight + w * 0.03 - box.top) : 0,
       meta = $('meta').getBoundingClientRect();
     const room = (meta.height && meta.top - my >= box.bottom - 2 ? meta.bottom - my : box.bottom) - box.top;
     const tl = $('tl').getClientRects().length ? $('tl').offsetHeight + gap * 0.5 : 0; // the timeline rides under the shrunk cover
-    const s = w ? Math.min(0.94, Math.max(0.5, (room - h - gap - tl) / w)) : 0.9;
+    const s = w ? Math.min(0.94, Math.max(0.5, (room - h - gap - tl - dy) / w)) : 0.9;
+    document.documentElement.style.setProperty('--art-dy', `${dy.toFixed(1)}px`);
     document.documentElement.style.setProperty('--art-mini', s.toFixed(3));
     document.documentElement.style.setProperty('--ctl-top', `${(s * w + gap + tl).toFixed(1)}px`);
     document.documentElement.style.setProperty('--tl-dy', `${((s - 1) * w).toFixed(1)}px`);
@@ -1414,7 +1431,25 @@ $('sclose').onclick = () => Settings.close();
 $('settings').addEventListener('click', e => {
   if (e.target.id === 'settings') Settings.close();
 }); // tap outside the sheet
-$('sreset').onclick = () => Settings.reset();
+// Everything at once, and no undo: the first tap asks.
+let resetT = 0;
+$('sreset').onclick = () => {
+  const b = $('sreset'),
+    sure = b.classList.contains('sure');
+  clearTimeout(resetT);
+  const calm = () => {
+    b.classList.remove('sure');
+    b.textContent = 'Reset all';
+  };
+  if (sure) {
+    calm();
+    Settings.reset();
+    return window.notice?.('All settings are back to their defaults');
+  }
+  b.classList.add('sure');
+  b.textContent = 'Tap again';
+  resetT = setTimeout(calm, 3000);
+};
 // A seek is applied at once; for a moment beats still carrying the old position (Spotify has not caught up) are ignored, so the
 // bar and the lyrics do not jump back and forth.
 const seek = t => {
@@ -1701,6 +1736,7 @@ let lastT = performance.now(),
   lastSec = -1;
 const linkLog = (window.linkLog = []);
 (function tick(t) {
+  requestAnimationFrame(tick); // first: an error in one frame must not stop the lyrics for good
   const dt = Math.min(0.1, (t - lastT) / 1000) || 0.016;
   lastT = t;
   // Bridge beats every 500ms; the Web API is polled every 1s (3s while paused). Liveness is anything heard from the
@@ -1724,5 +1760,4 @@ const linkLog = (window.linkLog = []);
   }
   Lyrics.update(P.lyrHold ?? p, dt);
   beatBg(p);
-  requestAnimationFrame(tick);
 })(performance.now());

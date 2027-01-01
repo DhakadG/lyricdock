@@ -116,8 +116,8 @@ final class NowPlaying implements Runnable {
         String id = s.optString("id");
         boolean full = !id.equals(drawnId);
         if (full) {
-            cover(s.optString("art"));
-            drawnId = id;
+            // No cover yet (offline for a moment): the next change draws in full again.
+            drawnId = cover(s.optString("art")) ? id : "";
         }
         for (int w : ids(ctx, m, NowWidget.class)) {
             RemoteViews v = nowViews(s, m.getAppWidgetOptions(w), full);
@@ -266,8 +266,14 @@ final class NowPlaying implements Runnable {
 
     // One cover download per song, scaled down: widget bitmaps travel to the launcher on every full
     // update.
-    private static void cover(String url) {
-        if (url == null || !url.startsWith("https://") || url.equals(artUrl)) return;
+    // false = it couldn't be had now.
+    private static boolean cover(String url) {
+        if (url == null || !url.startsWith("https://")) {
+            art = glow = null; // a song without one must not wear the last one's
+            artUrl = "";
+            return true;
+        }
+        if (url.equals(artUrl)) return true;
         Bitmap b = null;
         try {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
@@ -287,7 +293,8 @@ final class NowPlaying implements Runnable {
         }
         art = b;
         glow = b != null ? glow(b) : null;
-        artUrl = url;
+        artUrl = b != null ? url : "";
+        return b != null;
     }
 
     // The app's background, cheaply: shrink the cover to a few pixels and scale it back up smoothly
