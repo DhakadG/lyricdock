@@ -1,0 +1,1191 @@
+/* The settings sheet (settings.js), its layout pictures (features.js layoutGrid) and the rows other windows borrow from it
+   (#qbody). Loaded after style.css, which holds the colours and everything else. Sizes are in rem: Settings -> Screen -> Text
+   size in menus. */
+/* ======================================================================= settings sheet
+   Structure from Spicy Lyrics' settings panel (sl-sp-*, AGPL-3.0), restyled: accent-tinted controls, ⓘ help that
+   expands under the label (tap), two columns on a landscape phone. */
+#settings {
+  --t1: hsla(0, 0%, 100%, 0.94);
+  --t2: hsla(0, 0%, 100%, 0.62);
+  --t3: hsla(0, 0%, 100%, 0.38);
+  --hair: rgba(255, 255, 255, 0.08);
+  --hair2: rgba(255, 255, 255, 0.15);
+  --tint: rgba(255, 255, 255, 0.06);
+  --tint2: rgba(255, 255, 255, 0.13);
+  --r-sm: 9px;
+  --r-md: 13px;
+  --r-lg: 20px;
+  --modal-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(0, 0, 0, 0);
+  pointer-events: none;
+  transition: background-color 0.25s var(--modal-ease);
+  font-size: 1rem;
+}
+body.settings-open #settings {
+  background-color: rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+.sl-modal {
+  position: relative;
+  width: min(94vw, 900px);
+  height: 92vh;
+  height: 92dvh;
+}
+body > #settings .sl-modal {
+  margin: var(--sa-t) var(--sa-r) var(--sa-b) var(--sa-l);
+}
+.sl-modal::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-lg);
+  pointer-events: none;
+  background: linear-gradient(160deg, rgba(var(--acc), 0.12), transparent 40%), rgba(18, 18, 22, 0.72);
+  -webkit-backdrop-filter: blur(40px) saturate(1.6);
+  backdrop-filter: blur(40px) saturate(1.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    inset 0 0 0 1px var(--hair2),
+    0 30px 70px -12px rgba(0, 0, 0, 0.6);
+  transform: scale(0.95) translateY(10px);
+  transition: transform 0.3s var(--modal-ease);
+}
+.sl-modal-container {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border-radius: var(--r-lg);
+  color: var(--t1);
+  transform: scale(0.95) translateY(10px);
+  transition: transform 0.3s var(--modal-ease);
+}
+.sl-modal-container > * {
+  opacity: 0;
+  transition: opacity 0.25s var(--modal-ease);
+}
+body:not(.settings-open) .sl-modal::before {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+body:not(.settings-open) #settings {
+  visibility: hidden;
+  transition:
+    background-color 0.25s,
+    visibility 0s 0.25s;
+}
+body.settings-open .sl-modal::before,
+body.settings-open .sl-modal-container {
+  transform: none;
+}
+body.settings-open .sl-modal-container > * {
+  opacity: 1;
+}
+.sl-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--hair);
+}
+.sl-modal-header h1 {
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sl-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--tint);
+  color: var(--t1);
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--hair);
+  border-radius: var(--r-sm);
+  padding: 8px 11px;
+  font: inherit;
+  font-size: 0.82rem;
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+  transition:
+    box-shadow 0.15s,
+    background 0.15s;
+}
+.sl-input:focus {
+  box-shadow: inset 0 0 0 1.5px rgba(var(--acc), 0.7);
+  background: var(--tint2);
+}
+.sl-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+}
+.sl-presets .sl-input {
+  flex: 1 1 140px;
+  width: auto;
+}
+.sl-text-btn {
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: 8px 13px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--t1);
+  transition:
+    background 0.15s,
+    transform 0.12s;
+}
+.sl-text-btn:active {
+  background: var(--tint2);
+  transform: scale(0.97);
+}
+.sl-modal-close-btn {
+  background: var(--tint);
+  border: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--t2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background 0.15s,
+    transform 0.12s;
+}
+.sl-modal-close-btn:active {
+  background: var(--tint2);
+  transform: scale(0.94) rotate(90deg);
+}
+.sl-modal-main-section {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px 22px 24px;
+  scrollbar-width: thin;
+}
+.sl-sp-section-title {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--t1);
+  padding: 20px 4px 8px;
+  margin: 8px 0 2px;
+  border-top: 1px solid var(--hair);
+}
+.sl-sp-section-title:first-child {
+  border-top: 0;
+  padding-top: 8px;
+  margin-top: 0;
+}
+.sl-sp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 11px 12px;
+  border-radius: var(--r-md);
+  transition: background 0.15s;
+}
+.sl-sp-row:active,
+.sl-sp-row.help-open {
+  background: var(--tint);
+}
+.sl-sp-row--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.sl-sp-row--stacked .sl-sp-control {
+  width: 100%;
+}
+.sl-sp-label-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.sl-sp-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.sl-sp-description {
+  font-size: 0.78rem;
+  color: var(--t2);
+  line-height: 1.4;
+}
+.st-lines {
+  white-space: pre-line;
+  line-height: 1.7;
+}
+/* ⓘ help: a small chip after the label; tap to expand the explanation. */
+.sl-help-btn {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font:
+    italic 700 0.6875rem/1 Georgia,
+    serif;
+  color: var(--t2);
+  background: var(--tint2);
+  box-shadow: inset 0 0 0 1px var(--hair2);
+  transition:
+    background 0.15s,
+    color 0.15s,
+    transform 0.2s;
+}
+.help-open .sl-help-btn {
+  background: #fff;
+  color: #000;
+}
+.sl-sp-help {
+  display: none;
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  margin-top: 2px;
+  padding: 9px 11px;
+  border-radius: var(--r-sm);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--t2);
+  background: rgba(255, 255, 255, 0.045);
+  -webkit-user-select: text;
+  user-select: text;
+}
+.help-open .sl-sp-help {
+  display: block;
+  animation: helpIn 0.25s var(--modal-ease);
+}
+@keyframes helpIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+.sl-sp-control {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.sl-sp-toggle {
+  position: relative;
+  display: inline-flex;
+  width: 44px;
+  height: 26px;
+}
+.sl-sp-toggle input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+.sl-sp-toggle-track {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: rgba(0, 0, 0, 0.45);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.5),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: background 0.25s var(--modal-ease);
+}
+.sl-sp-toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: rgba(245, 245, 245, 0.8);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5);
+  transition:
+    transform 0.3s var(--spring),
+    background 0.25s;
+}
+.sl-sp-toggle input:checked + .sl-sp-toggle-track {
+  background: rgba(var(--acc), 0.85);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.2),
+    0 0 14px rgba(var(--acc), 0.35);
+}
+.sl-sp-toggle input:checked + .sl-sp-toggle-track::after {
+  transform: translateX(18px);
+  background: #fff;
+}
+.sl-sp-select {
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--tint)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23fff' stroke-opacity='.6' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E")
+    no-repeat right 10px center;
+  color: var(--t1);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  border: 0;
+  border-radius: var(--r-sm);
+  padding: 7px 30px 7px 11px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  outline: none;
+}
+.sl-sp-select:focus {
+  box-shadow: inset 0 0 0 1.5px rgba(var(--acc), 0.7);
+}
+.sl-sp-select option,
+.sl-sp-select optgroup {
+  background: #1c1c21;
+  color: #fff;
+}
+.sl-sp-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+.sl-sp-slider-track-wrap {
+  position: relative;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  touch-action: pan-y;
+}
+.sl-sp-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sl-sp-slider-row .sl-sp-slider-track-wrap {
+  flex: 1;
+}
+.sl-sp-slider-step {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font: 600 1.125rem/1 system-ui;
+  padding: 0;
+  touch-action: manipulation;
+}
+.sl-sp-slider-step:active {
+  background: rgba(255, 255, 255, 0.18);
+}
+.sl-sp-slider-input {
+  pointer-events: none;
+} /* driven by the gesture handler in settings.js */
+.sl-sp-slider.dragging .sl-sp-slider-input::-webkit-slider-thumb {
+  transform: scale(1.3);
+  box-shadow: 0 0 0 6px rgba(var(--acc), 0.25);
+}
+.sl-sp-slider-track,
+.sl-sp-slider-fill {
+  position: absolute;
+  top: 50%;
+  height: 5px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  pointer-events: none;
+}
+.sl-sp-slider-track {
+  left: 0;
+  right: 0;
+  background: rgba(255, 255, 255, 0.14);
+}
+.sl-sp-slider-fill {
+  background: linear-gradient(90deg, rgba(var(--acc), 0.7), rgb(var(--acc)));
+  box-shadow: 0 0 10px rgba(var(--acc), 0.35);
+}
+.sl-sp-slider-center {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border-radius: 1px;
+  background: var(--hair2);
+  pointer-events: none;
+}
+.sl-sp-slider-input {
+  position: relative;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  outline: none;
+  z-index: 1;
+}
+.sl-sp-slider-input::-webkit-slider-runnable-track {
+  height: 5px;
+  background: transparent;
+}
+.sl-sp-slider-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6.5px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  transition:
+    transform 0.15s var(--spring),
+    box-shadow 0.15s;
+}
+.sl-sp-slider-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+}
+.sl-sp-slider-value {
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--acc));
+}
+.sl-sp-slider-reset {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--t3);
+}
+
+/* Phone-sized sheet: two columns of compact rows so a landscape screen shows a whole section at once.
+   Multi-column, not grid: the phone's WebView (Chrome 99) gives flex rows zero height inside a grid. */
+@media (max-height: 500px) {
+  #settings {
+    font-size: 0.875rem;
+  }
+  .sl-modal-header {
+    padding: 10px 14px 10px 18px;
+  }
+  .sl-modal-main-section {
+    padding: 4px 14px 14px;
+  }
+  .sl-cols {
+    columns: 2;
+    column-gap: 14px;
+  }
+  .sl-sp-section-title {
+    column-span: all;
+    padding: 12px 4px 4px;
+    margin: 4px 0 0;
+  }
+  .sl-sp-row {
+    padding: 7px 10px;
+    gap: 10px;
+    min-height: 36px;
+    box-sizing: border-box;
+    break-inside: avoid;
+  }
+  .sl-sp-row--stacked {
+    gap: 2px;
+  }
+  .sl-sp-description {
+    font-size: 0.6875rem;
+    line-height: 1.3;
+  }
+  .sl-sp-help {
+    font-size: 0.7188rem;
+  }
+  .sl-sp-slider {
+    gap: 0;
+  }
+  .sl-sp-select {
+    max-width: 160px;
+  }
+}
+/* Portrait phone: one column. */
+@media (max-width: 500px) {
+  .sl-cols {
+    columns: 1;
+  }
+  .sl-modal {
+    height: 94vh;
+    height: 94dvh;
+  }
+}
+
+/* ---- settings live preview: the sheet moves right and the backdrop clears, so the player shows every change */
+body.settings-open.settings-peek #settings {
+  background-color: transparent;
+  justify-content: flex-end;
+}
+body.settings-peek .sl-modal {
+  width: min(52vw, 520px);
+  height: 96vh;
+  height: 96dvh;
+  margin-right: calc(var(--sa-r) + 2vmin) !important;
+}
+body.settings-peek .sl-cols {
+  columns: 1;
+}
+#speek[aria-pressed='true'] {
+  background: #fff;
+  color: #000;
+}
+/* Settings search + group reset + export/import box */
+#sfind {
+  flex: 0 1 190px;
+  min-width: 0;
+  border: 0;
+  border-radius: 16px;
+  padding: 7px 12px;
+  font:
+    500 0.8125rem var(--font),
+    system-ui;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+#sfind:focus {
+  outline: 1.5px solid rgba(255, 255, 255, 0.45);
+}
+.sl-sp-section-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.sl-group-reset {
+  border: 0;
+  background: none;
+  padding: 2px 4px;
+  font:
+    600 0.75rem var(--font),
+    system-ui;
+  color: var(--t3, rgba(255, 255, 255, 0.5));
+}
+.sl-group-reset:active {
+  color: #fff;
+}
+.sl-io textarea {
+  flex: 1 1 100%;
+  min-height: 54px;
+  font:
+    0.75rem ui-monospace,
+    monospace;
+  resize: vertical;
+}
+
+/* ---- settings sheet layout: icon rail + one section (settings.js render) */
+#settings .sl-modal-main-section {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+}
+.st-wrap {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+.st-rail {
+  flex: none;
+  width: 190px;
+  overflow-y: auto;
+  padding: 4px 8px 16px;
+  border-right: 1px solid var(--hair);
+  scrollbar-width: none;
+}
+.st-rail::-webkit-scrollbar {
+  display: none;
+}
+.st-cat {
+  padding: 12px 8px 5px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--t2);
+}
+.st-tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.86);
+  padding: 6px 10px 6px 7px;
+  border-radius: 9px;
+  font:
+    500 0.8rem var(--font),
+    system-ui;
+  text-align: left;
+  transition: background 0.15s;
+}
+.st-tab span {
+  flex: 1;
+  min-width: 0;
+}
+.st-tab b {
+  display: block;
+  font-weight: 500;
+}
+.st-tab small {
+  display: none;
+}
+/* System Settings look: a white glyph on a coloured rounded-square tile, a soft filled highlight for the open section. */
+.st-ico {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.3);
+}
+.st-ico svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.st-tab.on {
+  background: rgba(255, 255, 255, 0.13);
+  color: #fff;
+}
+.st-tab:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+.st-pane {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 14px 18px 24px;
+  scrollbar-width: thin;
+}
+.st-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.st-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1.3rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.st-lead {
+  color: var(--t2);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  margin: 5px 0 12px;
+  max-width: 62ch;
+}
+.st-box {
+  background: rgba(255, 255, 255, 0.035);
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--hair);
+  overflow: hidden;
+}
+.st-box > .sl-sp-row {
+  border-radius: 0;
+  border-top: 1px solid var(--hair);
+}
+.st-box > .sl-sp-row:first-child {
+  border-top: 0;
+}
+/* Sub-headings inside a section (Advanced): Apple's grouped-list caption, the rows after it start a fresh block. */
+.st-box > .st-sub {
+  padding: 16px 14px 6px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--t3);
+  border-top: 1px solid var(--hair);
+  background: rgba(0, 0, 0, 0.18);
+}
+.st-box > .st-sub:first-child {
+  border-top: 0;
+  padding-top: 12px;
+}
+.st-box > .st-sub + .sl-sp-row {
+  border-top: 0;
+}
+.st-chip {
+  border: 0;
+  font:
+    600 0.62rem var(--font),
+    system-ui;
+  color: var(--t2);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--hair2);
+  padding: 3px 7px;
+  border-radius: 5px;
+}
+/* The fold at the end of a section: settings few people touch. */
+.st-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 0;
+  border-top: 1px solid var(--hair);
+  background: rgba(0, 0, 0, 0.18);
+  color: var(--t1);
+  font:
+    600 0.84rem var(--font),
+    system-ui;
+  text-align: left;
+}
+.st-fold:first-child {
+  border-top: 0;
+}
+.st-fold small {
+  color: var(--t2);
+  font-weight: 500;
+}
+.st-fold::after,
+[data-page='home'] .st-tab::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin: 0 3px 0 auto;
+  border: solid var(--t2);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+  transition: transform 0.2s;
+}
+.st-fold[aria-expanded='true']::after {
+  transform: rotate(-135deg);
+}
+/* Short choices side by side. */
+.st-seg {
+  display: flex;
+  padding: 2px;
+  border-radius: var(--r-sm, 9px);
+  background: rgba(0, 0, 0, 0.3);
+  box-shadow: inset 0 0 0 1px var(--hair, rgba(255, 255, 255, 0.08));
+}
+.st-seg button {
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.72);
+  min-width: 54px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 7px;
+  font:
+    600 0.8rem var(--font),
+    system-ui;
+}
+.st-seg button.on {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+.st-undo {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 12px;
+  background: #2b2b31;
+  box-shadow: inset 0 0 0 1px var(--hair2);
+  font-size: 0.84rem;
+}
+.st-undo span {
+  flex: 1;
+}
+.sl-text-btn.sure {
+  background: #d93636;
+  color: #fff;
+}
+.st-need .sl-sp-label {
+  color: var(--t2);
+}
+#settings button:focus-visible,
+#settings select:focus-visible,
+#settings .sl-sp-toggle input:focus-visible + .sl-sp-toggle-track {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+#sback {
+  display: none;
+  flex: none;
+}
+/* Upright phone: the sections as a list, then one section over it (settings.js data-page). */
+@media (orientation: portrait) and (max-width: 699px) {
+  [data-page='home'] .st-pane,
+  :is([data-page='section'], [data-page='search']) .st-rail,
+  [data-page='section'] :is(#sfind, #sreset, .st-title) {
+    display: none;
+  }
+  [data-page='home'] #speek {
+    display: none;
+  }
+  [data-page='section'] #sback {
+    display: flex;
+  }
+  .st-rail {
+    flex: 1;
+    width: auto;
+    border: 0;
+    padding: 2px 14px 24px;
+  }
+  .st-cat {
+    padding: 16px 6px 7px;
+    font-size: 0.76rem;
+  }
+  .st-card {
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05);
+    box-shadow: inset 0 0 0 1px var(--hair);
+    overflow: hidden;
+  }
+  .st-tab {
+    min-height: 58px;
+    gap: 13px;
+    padding: 8px 12px;
+    border-radius: 0;
+    border-top: 1px solid var(--hair);
+  }
+  .st-tab:first-child {
+    border-top: 0;
+  }
+  .st-tab.on {
+    background: none;
+  }
+  .st-tab::after {
+    transform: rotate(-45deg) !important;
+  }
+  .st-tab b {
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
+  .st-tab small {
+    display: block;
+    margin-top: 1px;
+    color: var(--t2);
+    font-size: 0.76rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .st-ico {
+    width: 30px;
+    height: 30px;
+  }
+  /* One section: its explanation and Reset on top, the title is in the header. */
+  [data-page='section'] .st-head {
+    float: right;
+    margin: 2px 0 0 10px;
+  }
+  .st-pane {
+    padding: 14px 14px 24px;
+  }
+}
+
+/* Settings -> Connection status card */
+.st-custom {
+  padding: 14px 14px 12px;
+}
+#settings .sl-sp-row.flash {
+  animation: rowFlash 1.6s ease-out;
+}
+@keyframes rowFlash {
+  0%,
+  35% {
+    background: rgba(var(--acc), 0.2);
+  }
+}
+/* Portrait settings header: title and buttons on one line, search on its own full-width line below */
+@media (orientation: portrait) {
+  .sl-modal-header {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+  .sl-modal-header h1 {
+    flex: 1 1 auto;
+  }
+  #sfind {
+    order: 10;
+    flex: 1 1 100%;
+  }
+  .sl-modal-header .sl-text-btn {
+    white-space: nowrap;
+  }
+}
+#qbody .sl-sp-row {
+  padding: 8px 10px;
+  min-height: 36px;
+  box-sizing: border-box;
+}
+#qbody .sl-sp-description {
+  font-size: 0.6875rem;
+}
+/* Layout picker (features.js layoutGrid): a sketch per layout, the current one ringed in the cover's colour. */
+.lp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 4px 4px 8px;
+}
+@media (orientation: portrait) {
+  .lp-grid {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    gap: 12px;
+    padding: 6px 18px 14px;
+    margin: 0 -8px;
+    overscroll-behavior-x: contain;
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+  }
+  .lp-card {
+    flex: 0 0 40%;
+    scroll-snap-align: center;
+    padding: 9px 9px 11px;
+    border-radius: 16px;
+  }
+  .lp-card svg {
+    border-radius: 10px;
+    margin-bottom: 8px;
+  }
+  .lp-card b {
+    font-size: 0.8125rem;
+  }
+  .lp-card small {
+    display: block;
+    font-size: 0.6875rem;
+    margin-top: 1px;
+  }
+}
+@media (orientation: landscape) {
+  body.qs-layouts .lp-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+  }
+  body.qs-layouts .lp-card small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+.lp-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 7px 9px;
+  border: 0;
+  border-radius: 14px;
+  text-align: left;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition:
+    transform 0.18s var(--ease),
+    background-color 0.2s,
+    box-shadow 0.2s;
+}
+.lp-card:active {
+  transform: scale(0.95);
+}
+.lp-card.on {
+  background: rgba(var(--acc), 0.12);
+  box-shadow: inset 0 0 0 2px rgb(var(--acc));
+}
+.lp-card svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 5px;
+  border-radius: 8px;
+  background: #0d0d11;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.lp-card b {
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lp-card small {
+  font-size: 0.625rem;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.5);
+}
+.lp-card rect.c,
+.lp-card circle.c {
+  fill: rgb(var(--acc));
+  opacity: 0.8;
+}
+.lp-card .p {
+  fill: rgba(255, 255, 255, 0.16);
+}
+.lp-card .d {
+  fill: rgba(255, 255, 255, 0.1);
+}
+.lp-card .t1 {
+  fill: rgba(255, 255, 255, 0.92);
+}
+.lp-card .t {
+  fill: rgba(255, 255, 255, 0.45);
+}
+.lp-card .l {
+  fill: rgba(255, 255, 255, 0.26);
+}
+.lp-card .l1 {
+  fill: rgba(255, 255, 255, 0.95);
+}
+.lp-card .k {
+  fill: #ece8df;
+}
+.lp-card .tl {
+  fill: rgba(255, 255, 255, 0.22);
+}
+.lp-card .tf {
+  fill: rgba(255, 255, 255, 0.9);
+}
+#settings .lp-grid {
+  padding: 6px 12px 10px;
+}
+body.no-glass :is(#ctl, #gear, #pairAsk, .sl-modal::before) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+body.no-glass.settings-open .sl-modal::before {
+  background: linear-gradient(160deg, rgba(var(--acc), 0.12), transparent 40%), rgba(18, 18, 22, 0.96);
+}
+/* Choice lists show their whole option ("Light cards, dark numerals") instead of cutting it off. */
+#settings .sl-sp-select,
+#qbody .sl-sp-select {
+  max-width: 230px;
+}
+#qbody .sl-sp-row {
+  flex-wrap: nowrap;
+}
+#qbody .sl-sp-label-wrap {
+  min-width: 0;
+}
+@media (orientation: portrait) {
+  #qbody .sl-sp-row {
+    padding: 11px 10px;
+    gap: 8px;
+  }
+  #qbody .sl-sp-row--choice {
+    flex-wrap: wrap;
+  }
+  #qbody .sl-sp-row--choice .sl-sp-label-wrap {
+    flex: 1 1 100%;
+  }
+  #qbody .sl-sp-row--choice .sl-sp-control {
+    flex: 1 1 100%;
+  }
+  #qbody .sl-sp-row--choice .sl-sp-select {
+    width: 100%;
+    max-width: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #qbody .sl-sp-row + .sl-sp-row {
+    position: relative;
+  }
+  #qbody .sl-sp-row + .sl-sp-row::before {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    top: 0;
+    height: 1px;
+    background: var(--hair);
+  }
+}
+#sreset.sure {
+  background: #ff453a;
+  color: #fff;
+}
+@media (max-width: 500px) {
+  /* A list row stacks when its hint is long (the select left it a three-word column). */
+  #settings .sl-sp-row--choice.has-desc {
+    flex-wrap: wrap;
+  }
+  #settings .sl-sp-row--choice.has-desc :is(.sl-sp-label-wrap, .sl-sp-control) {
+    flex: 1 1 100%;
+  }
+  #settings .sl-sp-row--choice.has-desc .sl-sp-select {
+    width: 100%;
+    max-width: none;
+  }
+}
+/* Narrow phones (360 px): the sheet's close button stays on the title's row. */
+@media (max-width: 400px) {
+  .sl-modal-header {
+    column-gap: 8px;
+  }
+  .sl-modal-header h1 {
+    font-size: 1.15rem;
+  }
+  .sl-modal-header .sl-text-btn {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+/* The narrowest phones (320 px): smaller still, so the header keeps to one row. */
+@media (max-width: 350px) {
+  .sl-modal-header .sl-text-btn {
+    padding-left: 7px;
+    padding-right: 7px;
+    font-size: 0.74rem;
+  }
+}
+/* Form controls don't inherit the page's font by themselves. */
+.sl-sp-select,
+.sl-input,
+.sl-text-btn {
+  font-family: var(--font, system-ui), system-ui, sans-serif;
+}

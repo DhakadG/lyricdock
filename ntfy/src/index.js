@@ -141,9 +141,16 @@ export default {
     if (!r.kind && (req.method === 'POST' || req.method === 'PUT')) {
       if (+req.headers.get('content-length') > MAX_BODY * 4)
         return reply('{"error":"message too large"}\n', 'application/json', 413); // not worth reading
+      // Pairing needs a few dozen messages a minute at most. The owner has no limit.
+      const own = owner(req, env);
+      if (!own && env.PUBLISH_LIMIT) {
+        const key = req.headers.get('cf-connecting-ip') || '';
+        if (!(await env.PUBLISH_LIMIT.limit({ key })).success)
+          return reply('{"error":"slow down"}\n', 'application/json', 429);
+      }
       const text = await req.text();
       if (text.length > MAX_BODY) return reply('{"error":"message too large"}\n', 'application/json', 413);
-      const m = await stub.publish(r.topic, text, keep(owner(req, env), req.headers.get('cache')));
+      const m = await stub.publish(r.topic, text, keep(own, req.headers.get('cache')));
       return reply(`${JSON.stringify(m)}\n`, 'application/json');
     }
     if (r.kind === 'ws' && req.method === 'GET') {

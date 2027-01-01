@@ -130,11 +130,31 @@ public class CarService extends MediaBrowserService implements Runnable {
         if (uid == Process.SYSTEM_UID) return true;
         String[] own = getPackageManager().getPackagesForUid(uid);
         if (own == null || !java.util.Arrays.asList(own).contains(pkg)) return false;
-        // Part of the system since Android 10, an app from the Play Store before.
-        if (GEARHEAD.equals(pkg) && android.os.Build.VERSION.SDK_INT < 29) return true;
+        // Part of the system since Android 10, an app from the Play Store before: there anyone could take its name, so it
+        // must carry Google's signature.
+        if (GEARHEAD.equals(pkg) && android.os.Build.VERSION.SDK_INT < 29) return googles(pkg);
         try {
             int f = getPackageManager().getApplicationInfo(pkg, 0).flags;
             return (f & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // Android Auto's release certificates (SHA-256), from Google's own sample player (github.com/android/uamp).
+    private static final String GOOGLES =
+            "fdb00c43dbde8b51cb312aa81d3b5fa17713adb94b28f598d77f8eb89daceedf"
+                    + " 1ca8dcc0bed3cbd872d2cb791200c0292ca9975768a82d676b8b424fb65b5295";
+
+    private boolean googles(String pkg) {
+        try {
+            android.content.pm.Signature[] all =
+                    getPackageManager().getPackageInfo(pkg, android.content.pm.PackageManager.GET_SIGNATURES).signatures;
+            if (all == null || all.length != 1) return false;
+            StringBuilder hex = new StringBuilder();
+            for (byte b : java.security.MessageDigest.getInstance("SHA-256").digest(all[0].toByteArray()))
+                hex.append(String.format("%02x", b & 255));
+            return GOOGLES.contains(hex);
         } catch (Exception e) {
             return false;
         }

@@ -10,5 +10,9 @@
   "routes": [{ "pattern": "auth.lyricdock.losthusky.qzz.io", "custom_domain": true }],
   // Who may sign in at all ("" = any Google account with a verified email). Admin pages add their own list.
   "vars": { "ALLOWED_EMAILS": "" },
+  // Sign-ins ended before their time and used one-time codes (class Sessions, src/index.js). The other Workers read it
+  // through the same binding, so deploy this one first.
+  "durable_objects": { "bindings": [{ "name": "SESSIONS", "class_name": "Sessions" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Sessions"] }],
   "observability": { "enabled": true },
 }

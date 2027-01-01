@@ -166,11 +166,23 @@ const Account = (() => {
     }
   }
 
-  function signOut() {
+  // Ends the sign-in at LyricDock too, so a copy of it is worth nothing. all: every phone, browser and tablet of the account.
+  const end = all =>
+    fetch(`${AUTH}/out`, {
+      method: 'POST',
+      body: new URLSearchParams({ token: acc.token, ...(all ? { all: '1' } : {}) }),
+    })
+      .then(r => r.ok || r.status === 401)
+      .catch(() => false);
+  async function signOut(all) {
+    if (all === true) {
+      if (!valid() || !(await end(true)))
+        return window.notice?.("Couldn't reach LyricDock. Nothing was signed out", 4000);
+    } else if (!web && valid()) end(false); // (the web's sign-out page does it itself)
     save(null);
     if (web) return location.assign(`${AUTH}/logout?rd=${encodeURIComponent(`${AUTH}/`)}`);
     if (typeof Settings === 'object') Settings.close();
-    show('Signed out.');
+    show(all === true ? 'Signed out on every screen.' : 'Signed out.');
   }
 
   // The app is no browser: a link out opens in the phone's own (MainActivity.openPage allows the few we link to).

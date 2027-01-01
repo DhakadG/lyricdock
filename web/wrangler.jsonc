@@ -7,6 +7,10 @@
   "compatibility_date": "2026-09-25",
   "workers_dev": false,
   "routes": [{ "pattern": "app.lyricdock.losthusky.qzz.io", "custom_domain": true }],
+  // Signed-out sign-ins (auth/sso.js live): auth's Durable Object. Deploy auth first.
+  "durable_objects": {
+    "bindings": [{ "name": "SESSIONS", "class_name": "Sessions", "script_name": "lyricdock-auth" }],
+  },
   // /turn: at most 10 credential requests per signed-in account per minute (src/worker.js)
   // /lyrics: at most 40 lookups per signed-in account per minute (the song, the next two, skips)
   // /lyrics/shazam: at most 20 fingerprints per account per minute (Listen sends about 6)

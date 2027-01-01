@@ -178,6 +178,22 @@ export async function search(artist, album, country = 'us') {
   return hits;
 }
 
+// The US store has most albums; some Indian ones are only in the Indian store.
+const STORES = ['us', 'in'];
+export async function searchAll(artist, album) {
+  let err;
+  for (const c of STORES) {
+    try {
+      const hits = await search(artist, album, c);
+      if (hits.length) return hits;
+    } catch (e) {
+      err = e;
+    }
+  }
+  if (err) throw err; // (no store may be taken for "Apple has nothing" while one didn't answer)
+  return [];
+}
+
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 // "March 3, 2010" | "3 March 2010" | "2010-03-03" -> "2010-03-03"; anything else -> null (caller falls back to the year).
 // Parsed by hand: Date.parse on free text is implementation-defined and depends on the runtime's timezone.

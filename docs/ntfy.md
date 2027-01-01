@@ -45,8 +45,9 @@ the same job on Durable Objects, inside the plan's included usage.
 | `GET /v1/health`             | `{"healthy":true}`, no token needed                                    |
 
 Not implemented, because LyricDock never used them: ntfy's web app, phone-app push (Firebase / UnifiedPush),
-attachments, users and ACLs, `/v1/stats`. There are no per-IP rate limits: ntfy's limits were the problem
-(HTTP 429 for a home behind one IP, see below), and the Worker's request budget is the only cap now.
+attachments, users and ACLs, `/v1/stats`. There are no limits on reading or listening: ntfy's limits were the problem
+(HTTP 429 for a home behind one IP, see below). Publishing stops at 240 messages a minute per address (`PUBLISH_LIMIT`),
+far above what a home sends; the owner's token isn't counted.
 
 ### Why rate limits were removed
 

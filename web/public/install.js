@@ -255,7 +255,8 @@
 
   // ---- Local network access. Chrome / Edge (2026) let a public site reach this PC or the home network - where Spotify
   // with the LyricDock extension is - only after the user allows it. Explained first, then the browser's own prompt is
-  // triggered by a request to this PC and to the router address range (it fails; only the permission matters).
+  // triggered by an empty request to this PC and to the usual router address: browsers ask when a local machine answers,
+  // and the router is the one that is there in most homes. Nothing is sent to it or read from it.
   const LNA = ['local-network', 'loopback-network', 'local-network-access'];
   async function lnaState() {
     const states = [];
@@ -271,7 +272,13 @@
   }
   async function lnaRequest() {
     const knock = (url, space) =>
-      fetch(url, { mode: 'no-cors', cache: 'no-store', targetAddressSpace: space }).catch(() => {});
+      fetch(url, {
+        method: 'HEAD',
+        mode: 'no-cors',
+        credentials: 'omit',
+        cache: 'no-store',
+        targetAddressSpace: space,
+      }).catch(() => {});
     await Promise.all([knock('http://127.0.0.1:8977/', 'loopback'), knock('http://192.168.1.1/', 'local')]);
     const s = await lnaState();
     ping(s === 'granted' ? 'lna-granted' : 'lna-' + s);

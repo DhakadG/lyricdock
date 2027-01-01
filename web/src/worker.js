@@ -14,7 +14,7 @@ async function turn(req, env) {
       status,
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     });
-  const me = await session(req);
+  const me = await session(req, env);
   if (!me) return no(401, 'sign in');
   if (!env.TURN_KEY_ID || !env.TURN_KEY_TOKEN) return no(503, 'TURN not configured');
   // Any Google account can sign in: cap how often one account mints credentials (rtc.js asks every 4 h).
@@ -59,7 +59,7 @@ async function lyrics(req, env, ctx, id) {
     new Response(body, { status, headers: { 'content-type': 'application/json', 'cache-control': cache, ...CORS } });
   const no = (status, e) => json(JSON.stringify({ error: e }), status);
   if (!/^[A-Za-z0-9]{22}$/.test(id)) return no(400, 'bad id');
-  const me = await appUser(req); // the phone's Bearer app token, or the web page's session cookie
+  const me = await appUser(req, env); // the phone's Bearer app token, or the web page's session cookie
   if (!me) return no(401, 'sign in');
   if (!env.SPICY_KEY) return no(503, 'lyrics not configured');
   const key = new Request(`https://lyrics.cache.invalid/v1/${id}`),
@@ -98,7 +98,7 @@ async function findLyrics(req, env, ctx) {
   const q = new URL(req.url).searchParams,
     want = { title: (q.get('t') || '').slice(0, 200), artist: (q.get('a') || '').slice(0, 200), dur: +q.get('d') || 0 };
   if (!norm(want.title) || !norm(want.artist)) return out('{"error":"bad song"}', 400);
-  const me = await appUser(req);
+  const me = await appUser(req, env);
   if (!me) return out('{"error":"sign in"}', 401);
   const key = new Request(
     `https://lyrics.cache.invalid/find/${encodeURIComponent(`${norm(want.title)}|${norm(want.artist)}|${Math.round(want.dur / 2000)}`)}`,
@@ -128,7 +128,7 @@ async function spotifySearch(req, env, ctx) {
     });
   const q = (new URL(req.url).searchParams.get('q') || '').slice(0, 300).trim();
   if (!q) return out('{"error":"no query"}', 400);
-  const me = await appUser(req);
+  const me = await appUser(req, env);
   if (!me) return out('{"error":"sign in"}', 401);
   if (!env.SPOTIFY_ID || !env.SPOTIFY_SECRET) return out('{"error":"search not configured"}', 503);
   const key = new Request(`https://lyrics.cache.invalid/spotify/${encodeURIComponent(q.toLowerCase())}`),
@@ -188,7 +188,7 @@ async function shazam(req, env) {
       headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store', ...CORS },
     });
   if (req.method !== 'POST') return out({ error: 'post' }, 405);
-  const me = await appUser(req);
+  const me = await appUser(req, env);
   if (!me) return out({ error: 'sign in' }, 401);
   const sig = await req.json().catch(() => null);
   if (!/^data:audio\/vnd\.shazam\.sig;base64,[A-Za-z0-9+/=]{100,40000}$/.test(sig?.uri || '') || !(sig.samplems > 0))
@@ -273,8 +273,8 @@ export default {
     if (
       pathname === '/manifest.webmanifest' ||
       pathname === '/sw.js' ||
-      pathname.startsWith('/icons/') ||
-      (await session(req))
+      /^\/icons\/[\w.-]+\.(png|svg|ico|webp)$/.test(pathname) ||
+      (await session(req, env))
     )
       return env.ASSETS.fetch(req);
     return signIn(req);

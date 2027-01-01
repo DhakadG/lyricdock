@@ -158,7 +158,8 @@ browser hides its local addresses behind random `.local` names.
 - **The new service worker** installs in the background and is applied right away when "Update automatically" is on.
   Otherwise a notice points to Settings → Updates.
 - **Open tabs** check for a new version every 30 min.
-- **Deploy by hand:** `./scripts/build-web.ps1 -Deploy`.
+- **Deploy by hand:** `./scripts/build-web.ps1 -Deploy`. The sign-in Worker (`auth/`) has to be deployed once before it:
+  see docs/sso-rollout.md, section 4.
 
 ## Anonymous analytics
 

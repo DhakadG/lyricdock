@@ -533,11 +533,7 @@ async function mAct(key, action, aid) {
 async function aAct(id, action) {
   const r = await api(`album/${id}/${action}`, {});
   action === 'delete' ? (dlg.close(), refresh()) : album(id);
-  if (action === 'refresh') alertMsg(`Re-fetched: ${r.has_motion ? 'has' : 'no'} motion art`);
-}
-function alertMsg(s) {
-  $('cfgMsg').textContent = s;
-  console.log(s);
+  if (action === 'refresh') alert(`Re-fetched: this album has ${r.has_motion ? '' : 'no '}motion art.`);
 }
 
 async function loadCache() {

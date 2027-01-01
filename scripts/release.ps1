@@ -30,8 +30,8 @@ Copy-Item "$root\helper\src-tauri\target\release\lyricdock-helper.exe" $helperEx
 
 if (-not $Notes) { $Notes = (git log --pretty='- %s' "v$current..HEAD" 2>$null) -join "`n"; if (-not $Notes) { $Notes = "LyricDock $Version" } }
 # The extension's signature (the loader refuses an unsigned build): needs secrets/EXTENSION_SIGNING_JWK.json.
-node "$PSScriptRoot\sign-extension.mjs"; if ($LASTEXITCODE) { throw 'signing dock-bridge.js failed' }
-git add extension/version.json extension/dock-bridge.js.sig helper/src-tauri/tauri.conf.json helper/src-tauri/Cargo.toml helper/src-tauri/Cargo.lock
+node "$PSScriptRoot\sign-extension.mjs" $Version; if ($LASTEXITCODE) { throw 'signing dock-bridge.js failed' }
+git add extension/version.json extension/dock-bridge.js.sig extension/dock-bridge.js.sig2 helper/src-tauri/tauri.conf.json helper/src-tauri/Cargo.toml helper/src-tauri/Cargo.lock
 git diff --cached --quiet; if ($LASTEXITCODE) { git commit -q -m "Release v$Version" } # first release: version.json already matches
 git tag "v$Version"
 git push -q --atomic origin main "v$Version"

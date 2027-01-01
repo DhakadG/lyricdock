@@ -91,6 +91,15 @@ if [ -z "$spicetify" ]; then
   tgz=$(mktemp)
   get "$tgz" "https://github.com/spicetify/cli/releases/download/$tag/spicetify-${tag#v}-$os-$arch.tar.gz" \
     || fail "Couldn't download Spicetify. Install it from https://spicetify.app, then run this again."
+  # GitHub lists a SHA-256 for every release file (its API may be busy: then the encrypted download has to do).
+  name="spicetify-${tag#v}-$os-$arch.tar.gz"
+  want=$(curl -fsSL --max-time 30 "https://api.github.com/repos/spicetify/cli/releases/tags/$tag" 2> /dev/null \
+    | tr -d ' \n' | tr ',' '\n' | awk -v n="\"name\":\"$name\"" '$0 == n { f = 1 } f && /^"digest":"sha256:/ { gsub(/[^0-9a-f]/, "", $0); print substr($0, length($0) - 63); exit }')
+  have=$( (shasum -a 256 "$tgz" 2> /dev/null || sha256sum "$tgz" 2> /dev/null) | cut -d' ' -f1)
+  if [ -n "$want" ] && [ -n "$have" ] && [ "$want" != "$have" ]; then
+    rm -f "$tgz"
+    fail 'The Spicetify download does not match its checksum. Run this again in a few minutes.'
+  fi
   mkdir -p "$dir" && tar -xzf "$tgz" -C "$dir" && chmod +x "$dir/spicetify"
   rm -f "$tgz"
   spicetify="$dir/spicetify"

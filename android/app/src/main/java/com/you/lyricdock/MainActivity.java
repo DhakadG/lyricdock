@@ -360,13 +360,12 @@ public class MainActivity extends Activity
                 new PageClient()); // serves the music-video wrapper page; recovers a dead renderer
         web.setWebChromeClient(chrome = new ChromeClient(this)); // the microphone, for listen.js
         web.setBackgroundColor(0xFF000000);
-        web.addJavascriptInterface(
-                this,
-                "Dock"); // page -> PC (prev/play/next/seek); only @JavascriptInterface methods are
-        // exposed
+        // page -> app: this class's @JavascriptInterface methods, for our own page only (DockGate)
+        String key = java.util.UUID.randomUUID().toString();
+        web.addJavascriptInterface(new DockGate(this, key), "DockGate");
         web.setOnApplyWindowInsetsListener(this);
         root.addView(web, 0);
-        web.loadUrl("file:///android_asset/index.html");
+        web.loadUrl("file:///android_asset/index.html#k=" + key);
         web.requestApplyInsets();
     }
 

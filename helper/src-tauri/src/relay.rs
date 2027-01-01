@@ -90,19 +90,86 @@ fn origin_ok(o: Option<&str>) -> bool {
         )
     )
 }
-fn origin(head: &str) -> Option<String> {
-    head.lines().find_map(|l| {
+fn header(head: &str, name: &str) -> Option<String> {
+    head.lines().skip(1).find_map(|l| {
         let (k, v) = l.split_once(':')?;
         k.trim()
-            .eq_ignore_ascii_case("origin")
+            .eq_ignore_ascii_case(name)
             .then(|| v.trim().to_string())
     })
+}
+fn origin(head: &str) -> Option<String> {
+    header(head, "origin")
 }
 fn cors(o: Option<&str>) -> String {
     match o {
         Some(o) if origin_ok(Some(o)) => format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Private-Network: true\r\n"),
         _ => "Vary: Origin\r\n".to_string(),
     }
+}
+
+// Only an address in numbers (or localhost) may be asked for: a web page whose own name was pointed at this PC afterwards
+// (DNS rebinding) sends no Origin for its own address, but its name is in Host.
+fn host_ok(head: &str) -> bool {
+    let Some(h) = header(head, "host") else {
+        return false;
+    };
+    let name = match h.rsplit_once(':') {
+        Some((n, p)) if p.chars().all(|c| c.is_ascii_digit()) => n,
+        _ => h.as_str(),
+    };
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::Ipv4Addr>().is_ok()
+}
+
+/// What a screen must name to hear or control what plays on this PC (media.rs): made once, kept with the helper's files.
+/// Spotify's page and the web app on this PC are told it ("GET /"); a phone gets it from Spotify when it is paired, or
+/// by hand from the address on the helper's Dashboard.
+pub fn key() -> String {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| {
+        let dir = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default())
+            .join("LyricDock")
+            .join("helper");
+        let file = dir.join("media.key");
+        if let Ok(k) = std::fs::read_to_string(&file) {
+            let k = k.trim().to_string();
+            if k.len() == 12 && k.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return k;
+            }
+        }
+        const ABC: &[u8] = b"abcdefghijkmnpqrstuvwxyz23456789"; // 32 signs, none that look alike
+        let mut b = [0u8; 12];
+        // No key beats a guessable one: without random bytes nothing is let in ("" never matches).
+        if getrandom::fill(&mut b).is_err() {
+            return String::new();
+        }
+        let k: String = b.iter().map(|x| ABC[(x % 32) as usize] as char).collect();
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&file, &k);
+        k
+    })
+    .clone()
+}
+fn key_ok(query: &str) -> bool {
+    let want = key();
+    let have = query
+        .split('&')
+        .find_map(|p| p.strip_prefix("k="))
+        .unwrap_or("");
+    !want.is_empty()
+        && have.len() == want.len()
+        && have
+            .bytes()
+            .zip(want.bytes())
+            .fold(0, |d, (a, b)| d | (a ^ b))
+            == 0
+}
+// The sites that are told the key, asking from this PC itself.
+fn told(o: Option<&str>, s: &TcpStream) -> bool {
+    matches!(
+        o,
+        Some("https://xpui.app.spotify.com" | "https://app.lyricdock.losthusky.qzz.io")
+    ) && s.peer_addr().is_ok_and(|a| a.ip().is_loopback())
 }
 
 fn valid_topic(t: &str) -> bool {
@@ -118,16 +185,12 @@ fn handle(mut s: TcpStream, subs: Subs) -> std::io::Result<()> {
     let n = s.peek(&mut peek)?;
     let head = String::from_utf8_lossy(&peek[..n]).to_string();
     let mut first = head.lines().next().unwrap_or("").split(' ');
-    let (method, path) = (
-        first.next().unwrap_or(""),
-        first
-            .next()
-            .unwrap_or("/")
-            .split('?')
-            .next()
-            .unwrap_or("/")
-            .to_string(),
-    );
+    let method = first.next().unwrap_or("");
+    let (path, query) = {
+        let p = first.next().unwrap_or("/");
+        let (a, q) = p.split_once('?').unwrap_or((p, ""));
+        (a.to_string(), q.to_string())
+    };
     let topic = path
         .trim_start_matches('/')
         .split('/')
@@ -142,6 +205,8 @@ fn handle(mut s: TcpStream, subs: Subs) -> std::io::Result<()> {
     // What plays on this PC (media.rs): the screens' "Apps on my PC" source.
     if method == "GET"
         && path == "/media/ws"
+        && key_ok(&query)
+        && host_ok(&head)
         && head.to_ascii_lowercase().contains("upgrade: websocket")
     {
         return crate::media::ws(s);
@@ -150,7 +215,9 @@ fn handle(mut s: TcpStream, subs: Subs) -> std::io::Result<()> {
     // Subscriber: WebSocket, messages pushed as they are published, keepalive every 25s (a failed write = gone).
     if method == "GET"
         && path.ends_with("/ws")
+        && path != "/media/ws"
         && valid_topic(&topic)
+        && host_ok(&head)
         && head.to_ascii_lowercase().contains("upgrade: websocket")
     {
         let mut ws = tungstenite::accept(s).map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -212,8 +279,11 @@ fn handle(mut s: TcpStream, subs: Subs) -> std::io::Result<()> {
     // then press the play buttons here. Now all of the headers are in.
     let whole = String::from_utf8_lossy(&buf[..body_at]).to_string();
     let org = origin(&whole);
-    if !origin_ok(org.as_deref()) {
+    if !origin_ok(org.as_deref()) || !host_ok(&whole) {
         return reply(&mut s, "403 Forbidden", "", None);
+    }
+    if path.starts_with("/media/") && method != "OPTIONS" && !key_ok(&query) {
+        return reply(&mut s, "403 Forbidden", "", org.as_deref());
     }
     let headers = whole.to_ascii_lowercase();
     let len: usize = headers
@@ -264,12 +334,13 @@ fn handle(mut s: TcpStream, subs: Subs) -> std::io::Result<()> {
             reply(&mut s, "200 OK", &msg, org.as_deref())
         }
         // Spotify's extension probes this to find the helper, and passes the address on to the phone.
-        "GET" if path == "/" => reply(
-            &mut s,
-            "200 OK",
-            &serde_json::json!({ "lyricdock": "relay", "ip": lan_ip() }).to_string(),
-            org.as_deref(),
-        ),
+        "GET" if path == "/" => {
+            let mut j = serde_json::json!({ "lyricdock": "relay", "ip": lan_ip() });
+            if told(org.as_deref(), &s) {
+                j["key"] = key().into();
+            }
+            reply(&mut s, "200 OK", &j.to_string(), org.as_deref())
+        }
         _ => reply(&mut s, "404 Not Found", "", org.as_deref()),
     }
 }

@@ -8,7 +8,6 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest's own progress bar is slow and draws over our output
 $Repo = 'DhakadG/lyricdock'
 $Raw = "https://raw.githubusercontent.com/$Repo/main"
-$Self = "$Raw/updater/install.ps1"
 $Steps = 7
 
 function Banner {
@@ -69,6 +68,13 @@ function Get-LatestTag([string]$Repo) {
     if (-not $u -and $script:Curl) { $ErrorActionPreference = 'Continue'; $u = & $script:Curl -fsSL -o NUL -w '%{url_effective}' "https://github.com/$Repo/releases/latest" 2>$null; $ErrorActionPreference = 'Stop' }
     if ("$u" -match '/releases/tag/([^/?#]+)') { return $Matches[1] }
     throw "can't find the latest $Repo release"
+}
+# GitHub lists a SHA-256 for every release file. '' when it can't be asked (its API counts requests by address).
+function Get-Digest([string]$Repo, [string]$Tag, [string]$Name) {
+    try {
+        $r = Get-Url @("https://api.github.com/repos/$Repo/releases/tags/$Tag") | ConvertFrom-Json
+        return ("$(($r.assets | Where-Object { $_.name -eq $Name }).digest)" -replace '^sha256:', '')
+    } catch { return '' }
 }
 $script:Admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 function Fail($t) {
@@ -152,6 +158,8 @@ if (-not $spicetify) {
         $name = "spicetify-$($tag.TrimStart('v'))-windows-$arch.zip"
         $zip = Join-Path $env:TEMP $name
         Get-Url @("https://github.com/spicetify/cli/releases/download/$tag/$name") $zip
+        $want = Get-Digest 'spicetify/cli' $tag $name
+        if ($want -and (Get-FileHash $zip -Algorithm SHA256).Hash -ne $want) { Remove-Item $zip; throw 'the download does not match its checksum' }
         $rel = @{ tag_name = $tag }
         $dir = "$env:LOCALAPPDATA\spicetify"
         New-Item -ItemType Directory -Force $dir | Out-Null
@@ -206,7 +214,9 @@ Ok "Loader installed (loads LyricDock v$latest and keeps it updated)"
 
 Section 'CONFIGURING'
 Step 6 'Registering updater protocol...'
-# lyricdock-updater:// -> this script, so "Update" inside Spotify can start it. It only runs this file from the repo.
+# lyricdock-updater:// -> this script, so "Update" inside Spotify can start it. It runs the released copy of this file (this
+# version's tag), not whatever main holds; that copy looks up the newest version and points the link at it.
+$Self = "https://raw.githubusercontent.com/$Repo/v$latest/updater/install.ps1"
 $key = 'HKCU:\Software\Classes\lyricdock-updater'
 New-Item -Force "$key\shell\open\command" | Out-Null
 Set-ItemProperty $key '(default)' 'URL:LyricDock Updater'

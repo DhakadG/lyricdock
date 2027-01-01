@@ -22,10 +22,19 @@
     { "name": "MISS_RL", "namespace_id": "1002", "simple": { "limit": 30, "period": 60 } },
   ],
   "analytics_engine_datasets": [{ "binding": "AE", "dataset": "lyricdock_events" }],
+  // SYNC_BOX: one per account, its synced settings (src/index.js SyncBox). SESSIONS: signed-out sign-ins (auth/sso.js live),
+  // auth's Durable Object: deploy auth first.
+  "durable_objects": {
+    "bindings": [
+      { "name": "SYNC_BOX", "class_name": "SyncBox" },
+      { "name": "SESSIONS", "class_name": "Sessions", "script_name": "lyricdock-auth" },
+    ],
+  },
   // v1 added a stopgap signalling relay (Durable Object "Topic"); replaced by the self-hosted ntfy (ntfy/), so v2 deletes it
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Topic"] },
     { "tag": "v2", "deleted_classes": ["Topic"] },
+    { "tag": "v3", "new_sqlite_classes": ["SyncBox"] },
   ],
   "triggers": { "crons": ["*/30 * * * *"] },
   "observability": { "enabled": true },

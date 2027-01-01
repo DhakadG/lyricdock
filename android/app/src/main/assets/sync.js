@@ -4,8 +4,9 @@
 //   all  (default) settings + keys + Spotify sign-in; never this device's own settings (screen, performance, storage, connection: 'local' in the schema)
 //   keys the Spicy Lyrics key, the video key, the Spotify Client ID and the Spotify sign-in only
 //   off  nothing leaves this screen
-// Last writer wins: a screen pulls on start, when it comes back on screen and every 10 min, and pushes 2 s after a
-// change. A screen pushes only once it has pulled, so a fresh one never overwrites the account with its defaults.
+// A screen pulls on start, when it comes back on screen and every 10 min, and pushes 2 s after a
+// change. Every push names the version it read: if another screen saved in between, the account answers with that copy, it
+// is taken in and the push goes again. A screen pushes only once it has pulled, so a fresh one never overwrites the account with its defaults.
 // Spotify turns its refresh token over on each use: every screen pushes the new one, and a screen whose token was
 // turned over elsewhere takes the newer one from here instead of signing out (spotify.js -> Sync.rescue).
 const Sync = (() => {
@@ -84,7 +85,7 @@ const Sync = (() => {
       body: body && JSON.stringify(body),
       cache: 'no-store',
     }).catch(() => null);
-    return r?.ok ? r.json().catch(() => null) : null;
+    return r?.ok || r?.status === 409 ? r.json().catch(() => null) : null;
   }
 
   function apply(remote) {
@@ -134,12 +135,18 @@ const Sync = (() => {
       sending = [...dirty];
       dirty.clear(); // (a change made while this is on its way counts as new)
       // What another screen saved since the last look comes in first: everything goes out below, so it would be undone.
-      const r0 = await call('GET').catch(() => null);
-      if (r0?.data && r0.v > seen()) apply(r0);
-      const v = Math.max(Date.now(), seen() + 1);
-      const data = pack(),
+      let at = await call('GET').catch(() => null),
+        r = null,
+        token = '';
+      for (let i = 0; at && i < 4; i++) {
+        if (at.data && at.v > seen()) apply(at);
+        const data = pack();
         token = data.spotify?.refresh;
-      const r = await call('PUT', { v, data }).catch(() => null);
+        r = await call('PUT', { base: at.v, v: Math.max(Date.now(), at.v + 1), data }).catch(() => null);
+        if (!r?.error) break;
+        at = r; // another screen was faster: its copy came back
+        r = null;
+      }
       failed = !r?.v;
       if (r?.v) {
         setSeen(Math.max(seen(), r.v));

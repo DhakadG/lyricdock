@@ -2,9 +2,10 @@
 // (auth/src/index.js) signs a session cookie scoped to lyricdock.losthusky.qzz.io with its private key; this file only
 // holds the PUBLIC key, so a leaked or compromised app Worker can read sessions but never mint one. Usage:
 //   import { session, signIn } from '../../auth/sso.js';
-//   const me = await session(req);              // { email, name, pic, sub, exp } or null
+//   const me = await session(req, env);         // { email, name, pic, sub, exp } or null
 //   if (!me) return signIn(req);                // 302 to Google sign-in, then straight back to this URL
-//   const u = await appUser(req);               // API calls from the apps: Bearer app token (or the cookie)
+//   const u = await appUser(req, env);          // API calls from the apps: Bearer app token (or the cookie)
+// With the SESSIONS binding (wrangler.jsonc: auth's Durable Object) a sign-in that was signed out is refused here too.
 
 export const AUTH = 'https://auth.lyricdock.losthusky.qzz.io';
 export const COOKIE = '__Secure-ld_sso';
@@ -73,12 +74,40 @@ export async function verify(token, aud = 'session') {
   }
 }
 
-export const session = req => verify(cookie(req, COOKIE));
+// ---- signed out before its time. Each account has one small record in auth's Durable Object (auth/src/index.js Sessions):
+// when everything was signed out, and which single sign-ins were. Asked at most once a minute per account and isolate, so
+// signing out reaches every Worker within a minute. No record (or no answer): the signature alone decides, as before.
+// Tokens from before this existed have no sid: their start time names them.
+export const sidOf = c => c.sid || `${c.aud}.${c.iat}`;
+export const ended = (rec, c) => c.iat < (rec?.after || 0) || !!rec?.gone?.[sidOf(c)];
+export const ask = (env, sub, what, body) =>
+  env.SESSIONS.get(env.SESSIONS.idFromName(sub)).fetch(`https://sessions/${what}`, {
+    method: 'POST',
+    body: JSON.stringify(body || {}),
+  });
+const records = new Map();
+export async function live(env, c, fresh = false) {
+  if (!c?.sub || !env?.SESSIONS) return c;
+  let r = records.get(c.sub);
+  if (fresh || !r || r.till < Date.now()) {
+    try {
+      r = { rec: await (await ask(env, c.sub, 'read')).json(), till: Date.now() + 60000 };
+    } catch (e) {
+      console.error('sessions', e);
+      r = { rec: r?.rec, till: Date.now() + 5000 };
+    }
+    if (records.size > 5000) records.clear();
+    records.set(c.sub, r);
+  }
+  return ended(r.rec, c) ? null : c;
+}
+
+export const session = async (req, env) => live(env, await verify(cookie(req, COOKIE)));
 
 // The apps' API calls: "Authorization: Bearer <app token>" (auth's /token; the phone has no cookie), else the cookie.
-export async function appUser(req) {
+export async function appUser(req, env) {
   const m = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/.exec(req.headers.get('authorization') || '');
-  return (m && (await verify(m[1], 'app'))) || session(req);
+  return (m && (await live(env, await verify(m[1], 'app')))) || session(req, env);
 }
 
 // Send the browser to sign in and bring it back to the page it asked for.

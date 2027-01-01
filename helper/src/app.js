@@ -159,7 +159,7 @@ async function relayUi(info) {
   $('set-relay').checked = info.running;
   $('st-relay').textContent = info.running ? (info.ip ?? 'On') : 'Off';
   $('relay-sub').textContent = info.running
-    ? `Running on ${info.ip ?? 'this PC'}:${info.port}. On each phone: Settings → Connection → Fine-tuning → Signalling server → LyricDock Helper, address ${info.ip ?? "(this PC's IP)"}. Windows may ask once to allow it on private networks - click Allow.`
+    ? `Running on ${info.ip ?? 'this PC'}:${info.port}. On each phone: Settings → Connection → Fine-tuning → Signalling server → LyricDock Helper, address ${info.ip ?? "(this PC's IP)"}/${info.key} (a phone that is already paired gets it by itself). Windows may ask once to allow it on private networks - click Allow.`
     : 'Pairing and connection setup also work on your network when the internet is down. Turn on, then set the phone to use it.';
 }
 $('set-relay').onchange = e =>

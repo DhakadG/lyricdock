@@ -41,11 +41,10 @@ jobs:
             if ($LASTEXITCODE) { throw "syntax error in $($_.FullName)" }
           }
 
-      # sso.test.mjs needs the private signing key (secrets/, never in CI): run it locally with SSO_KEY_FILE.
       - name: Tests
         shell: pwsh
         run: |
-          foreach ($t in Get-ChildItem tests/*.test.* | Where-Object Name -ne 'sso.test.mjs') {
+          foreach ($t in Get-ChildItem tests/*.test.*) {
             node $t.FullName
             if ($LASTEXITCODE) { throw "$($t.Name) failed" }
           }
@@ -82,3 +81,13 @@ jobs:
           name: lyricdock-apk
           path: android/build/lite/lyricdock.apk
           if-no-files-found: error
+
+  # The PC helper is built at release on the maintainer's PC; this only says whether it still compiles.
+  helper:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the LyricDock Helper
+        shell: pwsh
+        working-directory: helper/src-tauri
+        run: cargo check --locked

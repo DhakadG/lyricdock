@@ -2239,6 +2239,31 @@
       .catch(() => null)
       .finally(() => clearTimeout(t));
   };
+  // Those servers belong to strangers: asked once, the first time a video is wanted, and kept as a setting.
+  let asking = null;
+  function publicSearch() {
+    if (S.videoSearch !== 'ask') return Promise.resolve(S.videoSearch === 'yes');
+    return (asking ??= new Promise(done => {
+      const box = document.createElement('div');
+      box.className = 'pa-card ask-card';
+      box.setAttribute('role', 'alertdialog');
+      box.setAttribute('aria-label', 'Search for music videos');
+      box.innerHTML = `<div class="pa-title">Search for music videos?</div>
+<div class="pa-sub">LyricDock finds them through public servers run by volunteers. They see the song's name and your internet address, not your account.</div>
+<div class="pa-btns"><button>Not now</button><button class="pa-ok">Allow</button></div>`;
+      const [no, yes] = box.querySelectorAll('button');
+      const answer = v => {
+        box.remove();
+        asking = null;
+        Settings.set('videoSearch', v);
+        if (v === 'no') window.notice?.('Videos stay off. Change it in Settings → Background', 5000);
+        done(v === 'yes');
+      };
+      no.onclick = () => answer('no');
+      yes.onclick = () => answer('yes');
+      document.body.append(box);
+    }));
+  }
   async function findVideo(title, artist) {
     const q = `${title} ${String(artist || '').split(',')[0]} official video`;
     if (S.videoKey) {
@@ -2248,6 +2273,7 @@
       const id = r?.items?.[0]?.id?.videoId;
       if (id) return id;
     }
+    if (!(await publicSearch())) return null;
     // Public Piped instances come and go: a known-good one first, then the live instance list.
     let hosts = ['https://api.piped.private.coffee', 'https://pipedapi.kavin.rocks'];
     const live = (await tfetch('https://piped-instances.kavin.rocks/', 4000)) || [];
@@ -2276,7 +2302,8 @@
     if (!want) return;
     const id = await findVid(want, $('title').textContent, $('artist').textContent);
     if (vidFor !== want || !id) {
-      if (!id && vidFor === want) window.notice?.('No music video found for this song');
+      if (!id && vidFor === want && (S.videoKey || S.videoSearch === 'yes'))
+        window.notice?.('No music video found for this song');
       return;
     }
     const box = document.createElement('div'),

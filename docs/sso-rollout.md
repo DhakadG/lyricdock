@@ -67,7 +67,7 @@ PowerShell, repo root, branch `web-fixes-apple`.
   ```
   Check with `npx wrangler secret list` in each folder: auth 3 names, web 2, ntfy 1 (names only).
 - [x] **Sign-in works on its own** (2026-10-08, owner signed in with Google):
-  - `$env:SSO_KEY_FILE='secrets/SSO_PRIVATE_JWK.json'; node tests/sso.test.mjs` prints `sso ok`.
+  - `node tests/sso.test.mjs` prints `sso ok` (it makes its own key pair, so it runs anywhere).
   - The user opens https://auth.lyricdock.losthusky.qzz.io/login, signs in, and the auth page shows their name.
   - Errors: `cd auth; npx wrangler tail`.
 - [x] **Web gate on** (2026-10-08): `web/wrangler.jsonc` → `"SSO": "on"`, then `./scripts/build-web.ps1 -Deploy`.
@@ -115,6 +115,19 @@ Every LyricDock screen needs a sign-in, not just the web app.
 - [x] Released v1.8.8 (2026-10-08) (`scripts/release.ps1`): phones update to the build with the sign-in screen.
 - [x] `API_SSO` on (2026-10-08) (`cloud/wrangler.jsonc`), `cd cloud; npx wrangler deploy`: no token = 401, phone token = 200.
 - [x] ntfy owner gate (2026-10-08): other topics and the web UI 401 without the token, `ld*` topics open, ping sent.
+
+## 4. Signing out for real (2027-01)
+
+A token used to stay good until its 90 days were over, whatever the person pressed. Now the auth Worker keeps a record per
+account in a Durable Object (`Sessions`): when everything was signed out, which sign-ins ended, which one-time codes were
+used.
+
+- Every sign-in has an id (`sid` claim) that its renewals keep. _Sign out_ ends that one; _Sign out everywhere_ (app:
+  Settings → Account; browser: the auth page) ends all issued before now.
+- `web` and `cloud` ask that record through the binding `SESSIONS` (`script_name: lyricdock-auth`) and remember the answer
+  for a minute, so a sign-out reaches every server within a minute. If the record can't be read, people stay signed in.
+- **Deploy order: auth first, then cloud and web.** They bind to the class auth creates, so their deploy fails without it.
+- Tests: `node tests/signout.test.mjs`.
 
 ## Notes
 

@@ -304,7 +304,10 @@
       .then(r => r.json())
       .then(
         j => {
-          helperIp = /^\d+\.\d+\.\d+\.\d+$/.test(j?.ip || '') ? j.ip : null;
+          // (with the code that lets a paired phone hear what plays on this PC: helper, media.rs)
+          helperIp = /^\d+\.\d+\.\d+\.\d+$/.test(j?.ip || '')
+            ? j.ip + (/^\w+$/.test(j.key || '') ? `/${j.key}` : '')
+            : null;
         },
         () => {
           helperIp = null;

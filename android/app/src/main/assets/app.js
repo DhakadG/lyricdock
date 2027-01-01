@@ -768,10 +768,6 @@ function onMeta(m) {
     // Spotify's playbackQuality.bitrateLevel: 1 Low, 2 Normal, 3 High, 4 Very high, 5 Lossless, 6 Lossless 24-bit.
     document.body.classList.toggle('q-lossless', /lossless|hifi|hi-fi/i.test(String(m.quality)) || m.quality >= 5);
     window.qualityChanged?.();
-    $('quality').textContent =
-      { 1: 'Low', 2: 'Normal', 3: 'High', 4: 'Very high', 5: 'Lossless', 6: 'Lossless' }[m.quality] ??
-      (m.quality > 6 ? 'Lossless' : m.quality) ??
-      '';
   }
 }
 
@@ -939,6 +935,8 @@ function handle(m) {
   else if (m.type === 'update') {
     P.update = m;
     Settings.render();
+    if (m.state === 'available' && !S.autoUpdate)
+      notice(`LyricDock${m.version ? ` v${m.version}` : ''} is out. Install it in Settings → Updates`, 6000);
     if (m.state === 'installing') notice(`Updating LyricDock${m.version ? ` to v${m.version}` : ''}…`, 6000);
   }
 }
@@ -1021,8 +1019,10 @@ const autoUpdate = () => S.autoUpdate && checkUpdate(true);
 setTimeout(autoUpdate, 15000); // shortly after start
 setInterval(autoUpdate, 6 * 3600 * 1000); // and every 6 hours (fallback: the ping below is the fast path)
 
+// A release was announced: installed at once, or only named when "Update automatically" is off.
+const onRelease = () => checkUpdate(S.autoUpdate);
 // Update ping: scripts/ping-update.ps1 (run by release.ps1) publishes "update" to this ntfy topic, and every open
-// dock checks GitHub at once and installs - even with "Update automatically" off, so a release rolls out in seconds.
+// dock checks GitHub at once, so a release rolls out in seconds.
 // The ping carries nothing trusted: it only starts the normal check, and Android installs nothing that isn't signed
 // with our key. Reconnects resume from the last message seen, so a ping sent while offline still arrives (ntfy
 // keeps messages 12 h). ponytail: public topic; worst case a stranger makes docks check GitHub early.
@@ -1050,7 +1050,7 @@ let lastPing = 0,
     since = m.id;
     if (!/^update\b/.test(m.message || '') || Date.now() - lastPing < 60000) return;
     lastPing = Date.now();
-    checkUpdate(true);
+    onRelease();
   };
   es.onerror = () => {
     es.close();
@@ -1059,8 +1059,8 @@ let lastPing = 0,
   };
 })(Math.floor(Date.now() / 1000));
 // The path we control: every release rewrites extension/version.json on GitHub (release.ps1), and every open dock
-// reads that 30-byte file every 5 minutes. A newer version there = required: installed even with "Update automatically"
-// off. So a release reaches every open phone within ~5-10 min even when the ntfy ping is missed.
+// reads that 30-byte file every 5 minutes. So a release reaches every open phone within ~5-10 min even when the ntfy
+// ping is missed.
 const VERSION_URL = 'https://raw.githubusercontent.com/DhakadG/lyricdock/main/extension/version.json';
 const newer = (a, b) => {
   const x = String(a).split('.').map(Number),
@@ -1068,6 +1068,7 @@ const newer = (a, b) => {
   for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
   return false;
 };
+let told = '';
 async function pollVersion() {
   try {
     const v = await (await fetch(VERSION_URL, { cache: 'no-store' })).json();
@@ -1078,10 +1079,12 @@ async function pollVersion() {
       want &&
       newer(want, appVersion) &&
       P.update?.state !== 'installing' &&
-      Date.now() - lastPing > 60000
+      Date.now() - lastPing > 60000 &&
+      (S.autoUpdate || want !== told)
     ) {
       lastPing = Date.now();
-      checkUpdate(true);
+      told = want; // (updates switched off: each version is named once, not every 5 minutes)
+      onRelease();
     }
   } catch (e) {} // offline: next round
 }
@@ -1694,13 +1697,13 @@ function apply(k) {
   b.classList.toggle('show-liked', S.showLiked);
   b.classList.toggle('heart-liked-only', S.heartLikedOnly);
   b.classList.toggle('no-motion-badge', !S.motionBadge);
-  b.classList.toggle('show-quality', S.showQuality);
   if (!k || k === '*' || k === 'orientation')
     try {
       Dock.setOrientation(S.orientation);
     } catch (e) {}
   applyInsets();
   const r = document.documentElement.style;
+  r.fontSize = S.menuText === 1 ? '' : `${16 * S.menuText}px`; // menus are sized in rem, the player in vmin
   r.setProperty('--size', S.size);
   r.setProperty('--dim', S.bgDim);
   r.setProperty('--bgsat', S.bgSaturation); // Vibrance: the CSS backgrounds (kawarp gets it below)

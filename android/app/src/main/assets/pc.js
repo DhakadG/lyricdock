@@ -8,19 +8,38 @@ const Pc = (() => {
   let ws = null,
     base = null,
     fails = 0,
-    next = 0;
+    next = 0,
+    opened = 0;
+  // The helper tells what plays only to screens that know its code: a paired phone got it from Spotify (rtc.js), or it was
+  // typed after the address. The web app on that PC asks the helper itself, which answers LyricDock's own site only.
+  let code = '';
   const where = () => {
     if (window.LYRICDOCK_WEB) return Settings.S.source === 'pc' ? `http://127.0.0.1:${PORT}` : null;
     if (!['auto', 'pc'].includes(Settings.S.source)) return null;
-    const ip = (Settings.S.relay === 'helper' && Settings.S.relayUrl) || localStorage.getItem('dock:helper') || '';
-    return /^\d+\.\d+\.\d+\.\d+$/.test(ip) ? `http://${ip}:${PORT}` : null;
+    const a = Rtc.helperAt(
+      (Settings.S.relay === 'helper' && Settings.S.relayUrl) || localStorage.getItem('dock:helper'),
+    );
+    if (!a) return null;
+    code = a.code || Rtc.helperAt(localStorage.getItem('dock:helper'))?.code || '';
+    return `http://${a.ip}:${PORT}`;
   };
-  function tick() {
+  const q = () => (code ? `?k=${code}` : '');
+  async function tick() {
     const b = where();
     if (b !== base && ws) ws.close();
     base = b;
     if (!b || ws || Date.now() < next) return;
-    ws = new WebSocket(b.replace(/^http/, 'ws') + '/media/ws');
+    if (window.LYRICDOCK_WEB && !code) {
+      next = Date.now() + 5000;
+      const j = await fetch(`${b}/`, { cache: 'no-store' })
+        .then(r => r.json())
+        .catch(() => null);
+      code = /^\w+$/.test(j?.key || '') ? j.key : '';
+      next = Date.now() + (j ? 0 : Math.min(60000, 2000 * 2 ** fails++));
+      if (!j || ws) return;
+    }
+    const was = ++opened;
+    ws = new WebSocket(`${b.replace(/^http/, 'ws')}/media/ws${q()}`);
     ws.onopen = () => (fails = 0);
     ws.onmessage = e => {
       let m;
@@ -29,11 +48,13 @@ const Pc = (() => {
       } catch (x) {
         return;
       }
-      if (m.type === 'track' && m.art) m.art = base + m.art; // served by the helper, next to the stream
+      if (m.type === 'track' && m.art) m.art = `${base}${m.art}${q()}`; // served by the helper, next to the stream
       if (m.type === 'track' || m.type === 'pos') n.msg(m);
     };
     ws.onclose = () => {
+      if (was !== opened) return;
       ws = null;
+      if (window.LYRICDOCK_WEB) code = ''; // (a helper set up anew has another one)
       next = Date.now() + Math.min(60000, 2000 * 2 ** fails++); // helper closed or not running: try again, less often
     };
   }
@@ -41,7 +62,7 @@ const Pc = (() => {
   return {
     control: (cmd, ms) =>
       base &&
-      fetch(base + '/media/cmd', { method: 'POST', body: JSON.stringify({ cmd, ms: +ms || 0 }) }).catch(() => {}),
+      fetch(`${base}/media/cmd${q()}`, { method: 'POST', body: JSON.stringify({ cmd, ms: +ms || 0 }) }).catch(() => {}),
     app: n.app,
     onMessage: f => {
       n.onMessage(f);

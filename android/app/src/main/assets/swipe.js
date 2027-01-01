@@ -51,7 +51,8 @@
   let g = null; // the gesture in progress
   let run = null; // the settle animation in progress: { raf, finish }
   let tapT = 0,
-    lastTapAt = 0;
+    lastTapAt = 0,
+    hid = false; // that first tap hid the controls
 
   const scaleOf = el => {
     const t = getComputedStyle(el).transform;
@@ -433,7 +434,8 @@
     { capture: true, passive: true },
   );
 
-  // A tap on the cover: show / hide the controls - a double tap likes instead (the first tap waits a moment for it).
+  // A tap on the cover: show / hide the controls - a double tap likes instead. Hiding happens at once, and a second tap
+  // brings them back; showing waits a moment for that tap, which would otherwise land on a button that just appeared.
   function tap(t, s) {
     log(
       'tap',
@@ -456,13 +458,16 @@
     if (tapT && now - lastTapAt < 320) {
       clearTimeout(tapT);
       tapT = 0;
+      if (hid) window.showUi(true);
       window.likeTap?.(t.clientX, t.clientY);
       return;
     }
     lastTapAt = now;
+    hid = body.classList.contains('ui');
+    if (hid) toggle();
     tapT = setTimeout(() => {
       tapT = 0;
-      toggle();
-    }, 300);
+      if (!hid) toggle();
+    }, 260);
   }
 })();

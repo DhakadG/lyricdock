@@ -134,6 +134,10 @@
           In <strong>Settings → Account → Sync with your LyricDock account</strong> you can choose to sync only the keys
           and the Spotify sign-in, or nothing.
         </li>
+        <li>
+          Signing out is remembered too: under your Google account ID, when you signed out and which sign-ins ended, so
+          that an ended sign-in can't be used again. It holds no name and no email address.
+        </li>
         <li>Turning it off stops further saving. To have the saved record deleted, write to the address above.</li>
       </ul>
 
@@ -202,8 +206,9 @@
           cloud with the artist and album names.
         </li>
         <li>
-          <strong>YouTube or Piped</strong> (music-video background): only if you choose that background; the song's
-          title and artist.
+          <strong>YouTube</strong> (music-video background): only if you choose that background; the song's title and
+          artist. Without your own YouTube key, the video is looked up through public Piped servers run by volunteers,
+          only after you allow it; they see the song's title and artist and your IP address.
         </li>
         <li><strong>Cloudflare and Google STUN servers</strong>: help two devices find a connection path.</li>
         <li>
@@ -230,7 +235,8 @@
       <ul>
         <li>
           Sign out of LyricDock in <strong>Settings → Account</strong>, or in a browser at
-          <a href="https://auth.lyricdock.losthusky.qzz.io/">auth.lyricdock.losthusky.qzz.io</a>.
+          <a href="https://auth.lyricdock.losthusky.qzz.io/">auth.lyricdock.losthusky.qzz.io</a>. Both can also sign out
+          every screen you ever signed in on.
         </li>
         <li>
           Remove LyricDock's access to your Google account at
@@ -244,9 +250,10 @@
 
       <h2>Security</h2>
       <p>
-        All connections use HTTPS. Sign-in cookies are signed and can't be read by scripts. Pairing messages are
-        end-to-end encrypted. No system is perfectly secure, but LyricDock keeps as little as it can, so there is little
-        to lose.
+        All connections over the internet are encrypted. Inside your home, screens reach the LyricDock Helper on your
+        computer directly, and only with the code it shows. Sign-in cookies are signed and can't be read by scripts.
+        Pairing messages are end-to-end encrypted. No system is perfectly secure, but LyricDock keeps as little as it
+        can, so there is little to lose.
       </p>
 
       <h2>Children</h2>

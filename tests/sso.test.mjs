@@ -1,16 +1,14 @@
 // node tests/sso.test.mjs - login -> callback -> session round trip with Google mocked, plus the attacks it must refuse.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import worker from '../auth/src/index.js';
-import { verify, session, appUser, isAllowed, COOKIE } from '../auth/sso.js';
+import { SSO_PRIVATE_JWK, load } from './keyed.mjs';
 
-// The signing key (gitignored): sessions must verify against the public key baked into auth/sso.js, so a throwaway key won't do.
-const keyFile = process.env.SSO_KEY_FILE || new URL('../secrets/SSO_PRIVATE_JWK.json', import.meta.url);
+const { default: worker } = await load('auth/src/index.js'),
+  { verify, session, appUser, isAllowed, COOKIE } = await load('auth/sso.js');
 const env = {
   GOOGLE_CLIENT_ID: 'cid',
   GOOGLE_CLIENT_SECRET: 'sec',
   ALLOWED_EMAILS: '',
-  SSO_PRIVATE_JWK: readFileSync(keyFile, 'utf8'),
+  SSO_PRIVATE_JWK,
 };
 const get = (path, cookie = '') =>
   worker.fetch(new Request(`https://auth.lyricdock.losthusky.qzz.io${path}`, { headers: { cookie } }), env);

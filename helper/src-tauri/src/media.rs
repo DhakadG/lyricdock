@@ -1,6 +1,7 @@
 // What plays on this PC, for the LyricDock screens: Windows' media sessions (SMTC) - Apple Music, YouTube Music in a
 // browser, VLC, anything that shows in the volume flyout. Spotify is left out: the extension (the bridge) has it better.
-// Served next to the relay (relay.rs), on the same port and with the same Origin rules:
+// Served next to the relay (relay.rs), on the same port and with the same Origin rules, and only to those who name this
+// helper's key (?k=, relay.rs key()):
 //   GET  /media/ws         WebSocket: {"type":"track",...} on a change, {"type":"pos",...} every second
 //   GET  /media/art/<n>    the cover of the song in the last track message
 //   POST /media/cmd        {"cmd":"toggle"|"next"|"prev"|"seek","ms":n}

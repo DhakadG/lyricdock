@@ -286,17 +286,22 @@ struct RelayInfo {
     running: bool,
     ip: Option<String>,
     port: u16,
+    key: String,
+}
+fn relay_info() -> RelayInfo {
+    RelayInfo {
+        running: relay::running(),
+        ip: relay::lan_ip(),
+        port: relay::PORT,
+        key: relay::key(),
+    }
 }
 fn relay_flag() -> PathBuf {
     local_dir().join("helper").join("relay.on")
 }
 #[tauri::command]
 async fn relay_status() -> RelayInfo {
-    RelayInfo {
-        running: relay::running(),
-        ip: relay::lan_ip(),
-        port: relay::PORT,
-    }
+    relay_info()
 }
 #[tauri::command]
 async fn relay_set(on: bool) -> Result<RelayInfo, String> {
@@ -308,11 +313,7 @@ async fn relay_set(on: bool) -> Result<RelayInfo, String> {
         relay::stop();
         let _ = std::fs::remove_file(relay_flag());
     }
-    Ok(RelayInfo {
-        running: relay::running(),
-        ip: relay::lan_ip(),
-        port: relay::PORT,
-    })
+    Ok(relay_info())
 }
 
 #[tauri::command]

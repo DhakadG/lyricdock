@@ -50,7 +50,7 @@ export async function admin(req, env, ctx, url) {
   const p = url.pathname;
   if (p === '/logout') return Response.redirect(`${AUTH}/logout?rd=${encodeURIComponent(url.origin + '/')}`, 303);
   if (!bearer(req, env)) {
-    const me = await session(req);
+    const me = await session(req, env);
     if (!me) return p.startsWith('/api/') ? json({ error: 'login required' }, 401) : signIn(req);
     if (!isAllowed(me, env.ADMIN_EMAILS))
       return html(
@@ -69,6 +69,16 @@ export async function admin(req, env, ctx, url) {
   }
 }
 
+// The index as the dashboard shows it: read once a minute, not at every view, and again after something here changed it.
+const lists = new Map();
+async function listed(env, prefix) {
+  const c = lists.get(prefix);
+  if (c && Date.now() - c.at < 60000) return c.keys;
+  const keys = await listAll(env, prefix);
+  lists.set(prefix, { keys, at: Date.now() });
+  return keys;
+}
+
 const T = 'lyricdock_events';
 const n = r => +r || 0;
 // AE timestamps come back as "YYYY-MM-DD hh:mm:ss" (UTC)
@@ -80,6 +90,7 @@ async function api(req, env, url, p) {
   const hours = Math.min(24 * 90, Math.max(1, +q.get('h') || 24)),
     W = `timestamp > NOW() - INTERVAL '${hours}' HOUR`;
   const S = 'SUM(_sample_interval)';
+  if (req.method === 'POST') lists.clear();
 
   if (p === 'overview') {
     const bucket = hours <= 24 ? 1 : hours <= 168 ? 6 : 24; // hours per chart bar
@@ -123,9 +134,9 @@ async function api(req, env, url, p) {
           `SELECT blob14 AS plat, COUNT(DISTINCT index1) AS devices, ${S} AS n FROM ${T} WHERE ${W} AND blob14 != '' GROUP BY plat ORDER BY devices DESC`,
         ),
         config(env, true),
-        listAll(env, 'm:'),
-        listAll(env, 'a:'),
-        listAll(env, 'l:'),
+        listed(env, 'm:'),
+        listed(env, 'a:'),
+        listed(env, 'l:'),
       ]);
     const r2 = m.filter(k => k.metadata?.tier === 'r2'),
       t = totals[0] || {};
@@ -195,7 +206,7 @@ async function api(req, env, url, p) {
 
   if (p === 'albums') {
     const [keys, plays] = await Promise.all([
-      listAll(env, 'a:'),
+      listed(env, 'a:'),
       aeQuery(
         env,
         `SELECT blob4 AS id, ${S} AS n, MAX(timestamp) AS last FROM ${T} WHERE timestamp > NOW() - INTERVAL '90' DAY AND blob1 = 'cover' AND blob4 != '' GROUP BY id`,
@@ -240,7 +251,7 @@ async function api(req, env, url, p) {
         env,
         `SELECT blob5 AS key, ${S} AS n, MAX(timestamp) AS last FROM ${T} WHERE timestamp > NOW() - INTERVAL '90' DAY AND blob4 = '${id}' AND blob5 != '' GROUP BY key`,
       ),
-      listAll(env, 'l:'),
+      listed(env, 'l:'),
     ]);
     return json({
       album: a,
@@ -264,7 +275,7 @@ async function api(req, env, url, p) {
   if (p === 'media') {
     // every file asked for in the last 90 days + everything in R2, with its rung
     const [keys, plays, cfg] = await Promise.all([
-      listAll(env, 'm:'),
+      listed(env, 'm:'),
       aeQuery(
         env,
         `SELECT blob5 AS key, argMax(blob12, timestamp) AS album, argMax(blob13, timestamp) AS artist, ${S} AS n, MIN(timestamp) AS first, MAX(timestamp) AS last,
@@ -297,7 +308,7 @@ async function api(req, env, url, p) {
   }
 
   if (p === 'lookups') {
-    const keys = await listAll(env, 'l:'),
+    const keys = await listed(env, 'l:'),
       s = (q.get('q') || '').toLowerCase();
     return json(
       keys

@@ -577,8 +577,21 @@ const Settings = (() => {
       def: '',
       placeholder: 'AIza…',
       when: s => s.bg === 'video',
-      desc: 'Finds the right video more reliably. Without it, a public search service is used.',
-      help: 'Music video background: the song\'s video plays muted behind the lyrics, synced to the song. To use your own search quota: console.cloud.google.com → create a project → enable "YouTube Data API v3" → Credentials → Create credentials → API key (restrict it to YouTube Data API v3). Without a key, LyricDock asks a public Piped instance, which can be slow or down.',
+      desc: 'Finds the right video more reliably, without the public search.',
+      help: 'Music video background: the song\'s video plays muted behind the lyrics, synced to the song. To use your own search quota: console.cloud.google.com → create a project → enable "YouTube Data API v3" → Credentials → Create credentials → API key (restrict it to YouTube Data API v3). Without a key, only the public search is left.',
+    },
+    {
+      k: 'videoSearch',
+      label: 'Search for videos on public servers',
+      type: 'choice',
+      def: 'ask',
+      when: s => s.bg === 'video',
+      opts: [
+        ['ask', 'Ask me first'],
+        ['yes', 'Yes'],
+        ['no', 'No'],
+      ],
+      help: "Without a YouTube key, LyricDock finds a song's video through Piped: free search servers run by volunteers. They see the song's name and your internet address, nothing about your account. No: videos need your own YouTube key.",
     },
 
     { group: 'Controls', icon: 'hand', cat: 'Device', desc: 'The buttons that appear on a tap, and the gestures.' },
@@ -885,6 +898,18 @@ const Settings = (() => {
       def: true,
       help: 'Small toasts at the bottom for things worth knowing: network lost/back, Spicy API limits, switching between computer and account, pairing, updates.',
     },
+    {
+      k: 'menuText',
+      label: 'Text size in menus',
+      type: 'slider',
+      min: 0.9,
+      max: 1.6,
+      step: 0.1,
+      def: 1,
+      pct: true,
+      local: true,
+      help: 'Makes these settings, the search, the queue and the other windows easier to read. The lyrics have their own size under Lyrics.',
+    },
 
     { group: 'Clock', icon: 'clock', cat: 'Device', desc: 'The flip clock that takes over when the music stops.' },
     {
@@ -1008,6 +1033,14 @@ const Settings = (() => {
         return u ? `${u.name} · ${u.email}` : '';
       },
       help: 'LyricDock needs a sign-in with Google on every screen. Signing out here shows the sign-in screen again on this screen only.',
+    },
+    {
+      label: 'All your screens',
+      type: 'action',
+      sure: true,
+      text: () => 'Sign out everywhere',
+      run: () => window.Account?.signOut(true),
+      help: 'For a lost phone or a shared computer: every phone, tablet and browser signed in with this account has to sign in again. It takes up to a minute to reach them all.',
     },
     {
       k: 'syncScope',
@@ -1215,7 +1248,7 @@ const Settings = (() => {
       desc: app ? 'New versions from GitHub Releases install on their own' : 'New versions load on their own',
       type: 'toggle',
       def: true,
-      help: 'Checks GitHub Releases shortly after start and every 6 hours. In kiosk mode updates install silently; otherwise Android asks once. An important fix can still install while this is off.',
+      help: 'Checks GitHub Releases shortly after start, every 6 hours, and when a new version is announced. In kiosk mode updates install silently; otherwise Android asks once. Off: LyricDock only tells you about a new version, and Check now installs it.',
     },
     {
       k: 'channel',
@@ -1948,7 +1981,7 @@ const Settings = (() => {
         ['custom', 'My own ntfy server'],
         ...(app ? [['helper', 'LyricDock Helper on my PC']] : []),
       ], // an https page can't reach the helper
-      help: "Where the phone and Spotify swap their one-time connection details (encrypted with the pairing code; the server never sees your music or lyrics). LyricDock's own server is always used. My own ntfy server: any self-hosted ntfy (https address), used as well. LyricDock Helper: the helper app runs a tiny relay on your PC, so pairing also works without the internet - type your PC's IP address below. Spotify takes this setting from the phone.",
+      help: "Where the phone and Spotify swap their one-time connection details (encrypted with the pairing code; the server never sees your music or lyrics). LyricDock's own server is always used. My own ntfy server: any self-hosted ntfy (https address), used as well. LyricDock Helper: the helper app runs a tiny relay on your PC, so pairing also works without the internet - type the address it shows below. Spotify takes this setting from the phone.",
     },
     {
       k: 'relayUrl',
@@ -1956,9 +1989,9 @@ const Settings = (() => {
       type: 'text',
       def: '',
       local: true,
-      placeholder: 'https://ntfy.example.com  or  192.168.1.20',
+      placeholder: 'https://ntfy.example.com  or  192.168.1.20/code',
       when: s => s.relay !== 'ntfy',
-      help: 'My own ntfy server: its https:// address (Spotify only allows https). LyricDock Helper: the IPv4 address of the PC running the helper (shown on its Dashboard).',
+      help: 'My own ntfy server: its https:// address (Spotify only allows https). LyricDock Helper: the address shown in the helper on your PC, with the code after the slash (192.168.1.20/k7m2p9x4qa).',
     },
     {
       k: 'ice',
@@ -2149,6 +2182,7 @@ const Settings = (() => {
         'burnIn',
         'Full screen',
         'Kiosk mode',
+        'menuText',
         '## Brightness',
         'bright',
         'brightDay',
@@ -2681,7 +2715,17 @@ const Settings = (() => {
         autocomplete: 'off',
       });
       i.setAttribute('aria-label', x.label);
-      i.onchange = () => set(x.k, i.value.trim(), false); // (no redraw: the next tap would hit a control that is gone)
+      // Saved a moment after the last letter too: closing the app with the field still open lost it.
+      let t = 0;
+      const keep = () => {
+        clearTimeout(t);
+        if (i.value.trim() !== (S[x.k] || '')) set(x.k, i.value.trim(), false); // (no redraw: the next tap would hit a control that is gone)
+      };
+      i.oninput = () => {
+        clearTimeout(t);
+        t = setTimeout(keep, 900);
+      };
+      i.onchange = keep;
       i.onkeydown = e => e.key === 'Enter' && i.blur();
       return i;
     }
