@@ -1397,21 +1397,6 @@ body.pair-ask #pairAsk {
   color: #000;
   box-shadow: 0 6px 20px rgba(var(--acc), 0.35);
 }
-.ask-card {
-  box-sizing: border-box;
-  background: #17171c; /* no dimmed page behind it: lyrics would show through */
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  width: min(420px, 86vw);
-  height: max-content;
-  max-height: 92vh;
-  margin: auto;
-  overflow: auto;
-}
-.ask-card .pa-sub {
-  margin-bottom: 18px;
-}
 /* Closed: no backdrop blur at all (see the performance note at the top). */
 
 /* ======================================================================= features (features.js) */

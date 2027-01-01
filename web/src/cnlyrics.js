@@ -134,7 +134,9 @@ export async function krcText(b64) {
 }
 async function kugou(want, get = fetchJson) {
   const q = query(want);
-  const r = await get(`https://mobilecdn.kugou.com/api/v3/search/song?keyword=${q}&page=1&pagesize=10`);
+  // (http: this host's certificate is another company's, so https fails. Only the title and artist go over it, from our
+  // server; the lyrics below come over https.)
+  const r = await get(`http://mobilecdn.kugou.com/api/v3/search/song?keyword=${q}&page=1&pagesize=10`);
   const list = (r?.data?.info ?? []).map(s => ({
     hash: s.hash,
     title: s.songname,

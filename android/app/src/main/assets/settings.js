@@ -583,15 +583,10 @@ const Settings = (() => {
     {
       k: 'videoSearch',
       label: 'Search for videos on public servers',
-      type: 'choice',
-      def: 'ask',
+      type: 'toggle',
+      def: true,
       when: s => s.bg === 'video',
-      opts: [
-        ['ask', 'Ask me first'],
-        ['yes', 'Yes'],
-        ['no', 'No'],
-      ],
-      help: "Without a YouTube key, LyricDock finds a song's video through Piped: free search servers run by volunteers. They see the song's name and your internet address, nothing about your account. No: videos need your own YouTube key.",
+      help: "Without a YouTube key, LyricDock finds a song's video through Piped: free search servers run by volunteers. They see the song's name and your internet address, nothing about your account. Off: videos need your own YouTube key.",
     },
 
     { group: 'Controls', icon: 'hand', cat: 'Device', desc: 'The buttons that appear on a tap, and the gestures.' },
@@ -1244,11 +1239,13 @@ const Settings = (() => {
     },
     {
       k: 'autoUpdate',
-      label: 'Update automatically',
-      desc: app ? 'New versions from GitHub Releases install on their own' : 'New versions load on their own',
+      label: app ? 'Check for updates regularly' : 'Update automatically',
+      desc: app ? 'New releases install even when this is off' : 'New versions load on their own',
       type: 'toggle',
       def: true,
-      help: 'Checks GitHub Releases shortly after start, every 6 hours, and when a new version is announced. In kiosk mode updates install silently; otherwise Android asks once. Off: LyricDock only tells you about a new version, and Check now installs it.',
+      help: app
+        ? 'Looks for a new version shortly after start and every 6 hours. Off: only these checks stop. A new release still installs, within minutes of coming out. In kiosk mode that happens silently; otherwise Android asks once.'
+        : 'On: a new version loads by itself. Off: LyricDock tells you when one is ready.',
     },
     {
       k: 'channel',

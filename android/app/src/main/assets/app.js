@@ -935,8 +935,6 @@ function handle(m) {
   else if (m.type === 'update') {
     P.update = m;
     Settings.render();
-    if (m.state === 'available' && !S.autoUpdate)
-      notice(`LyricDock${m.version ? ` v${m.version}` : ''} is out. Install it in Settings → Updates`, 6000);
     if (m.state === 'installing') notice(`Updating LyricDock${m.version ? ` to v${m.version}` : ''}…`, 6000);
   }
 }
@@ -1019,10 +1017,8 @@ const autoUpdate = () => S.autoUpdate && checkUpdate(true);
 setTimeout(autoUpdate, 15000); // shortly after start
 setInterval(autoUpdate, 6 * 3600 * 1000); // and every 6 hours (fallback: the ping below is the fast path)
 
-// A release was announced: installed at once, or only named when "Update automatically" is off.
-const onRelease = () => checkUpdate(S.autoUpdate);
 // Update ping: scripts/ping-update.ps1 (run by release.ps1) publishes "update" to this ntfy topic, and every open
-// dock checks GitHub at once, so a release rolls out in seconds.
+// dock checks GitHub at once and installs - also with the regular checks switched off, so a release rolls out in seconds.
 // The ping carries nothing trusted: it only starts the normal check, and Android installs nothing that isn't signed
 // with our key. Reconnects resume from the last message seen, so a ping sent while offline still arrives (ntfy
 // keeps messages 12 h). ponytail: public topic; worst case a stranger makes docks check GitHub early.
@@ -1050,7 +1046,7 @@ let lastPing = 0,
     since = m.id;
     if (!/^update\b/.test(m.message || '') || Date.now() - lastPing < 60000) return;
     lastPing = Date.now();
-    onRelease();
+    checkUpdate(true);
   };
   es.onerror = () => {
     es.close();
@@ -1059,8 +1055,8 @@ let lastPing = 0,
   };
 })(Math.floor(Date.now() / 1000));
 // The path we control: every release rewrites extension/version.json on GitHub (release.ps1), and every open dock
-// reads that 30-byte file every 5 minutes. So a release reaches every open phone within ~5-10 min even when the ntfy
-// ping is missed.
+// reads that 30-byte file every 5 minutes. A newer version there installs also with the regular checks switched off, so a
+// release reaches every open phone within ~5-10 min even when the ntfy ping is missed.
 const VERSION_URL = 'https://raw.githubusercontent.com/DhakadG/lyricdock/main/extension/version.json';
 const newer = (a, b) => {
   const x = String(a).split('.').map(Number),
@@ -1068,7 +1064,6 @@ const newer = (a, b) => {
   for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
   return false;
 };
-let told = '';
 async function pollVersion() {
   try {
     const v = await (await fetch(VERSION_URL, { cache: 'no-store' })).json();
@@ -1079,12 +1074,10 @@ async function pollVersion() {
       want &&
       newer(want, appVersion) &&
       P.update?.state !== 'installing' &&
-      Date.now() - lastPing > 60000 &&
-      (S.autoUpdate || want !== told)
+      Date.now() - lastPing > 60000
     ) {
       lastPing = Date.now();
-      told = want; // (updates switched off: each version is named once, not every 5 minutes)
-      onRelease();
+      checkUpdate(true);
     }
   } catch (e) {} // offline: next round
 }
