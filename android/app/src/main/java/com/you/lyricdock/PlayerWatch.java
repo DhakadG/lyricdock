@@ -110,13 +110,16 @@ public class PlayerWatch extends NotificationListenerService
     @Override
     public void run() {
         emit();
-        h.postDelayed(this, 1000);
+        h.postDelayed(this, MainActivity.current == null ? 15000 : 1000); // (nobody listens: resend() wakes it)
     }
 
     // The page (re)loaded: send the song again.
     static void resend() {
         PlayerWatch w = on;
-        if (w != null) w.sentKey = null;
+        if (w == null) return;
+        w.sentKey = null;
+        w.h.removeCallbacks(w);
+        w.h.post(w);
     }
 
     static void cmd(String c, long arg) {

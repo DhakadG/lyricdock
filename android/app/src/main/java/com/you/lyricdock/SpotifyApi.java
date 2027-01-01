@@ -16,6 +16,7 @@ import java.net.URLEncoder;
 final class SpotifyApi {
     private static final String PREFS = "spotify", KEY = "token";
     private static long quietUntil; // rate-limited: ask nothing until then
+    private static String refused = ""; // a sign-in Spotify has turned down: not asked about again every few seconds
 
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -65,7 +66,7 @@ final class SpotifyApi {
     private static synchronized String access(Context c) throws Exception {
         JSONObject t = token(c);
         String refresh = t.optString("refresh"), cid = t.optString("cid");
-        if (refresh.isEmpty() || cid.isEmpty()) return null;
+        if (refresh.isEmpty() || cid.isEmpty() || refresh.equals(refused)) return null;
         String a = t.isNull("access") ? "" : t.optString("access");
         if (!a.isEmpty() && System.currentTimeMillis() < t.optLong("exp")) return a;
         Http r =
@@ -76,6 +77,7 @@ final class SpotifyApi {
                         "application/x-www-form-urlencoded",
                         "grant_type=refresh_token&client_id=" + URLEncoder.encode(cid, "UTF-8")
                                 + "&refresh_token=" + URLEncoder.encode(refresh, "UTF-8"));
+        if (r.status == 400) refused = refresh;
         if (r.status != 200) return null; // the page sorts a refused sign-in out, with the user
         JSONObject j = new JSONObject(r.text);
         t.put("access", j.getString("access_token"));

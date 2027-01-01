@@ -41,8 +41,13 @@ class CrashLog implements Thread.UncaughtExceptionHandler {
         note(
                 ctx,
                 "crash on " + t.getName() + ": " + (s.length() > 1500 ? s.substring(0, 1500) : s));
+        // Twice within a minute: it dies while starting, and opening it again would go on for ever.
+        File last = new File(ctx.getFilesDir(), "crash.at");
+        boolean again = System.currentTimeMillis() - last.lastModified() < 60000;
         try {
-            Reopen.now(
+            last.createNewFile();
+            last.setLastModified(System.currentTimeMillis());
+            if (!again) Reopen.now(
                     ctx, "LyricDock closed after a problem", "Tap to reopen - it has been noted");
         } catch (Throwable ignored) {
         }

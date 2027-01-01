@@ -290,6 +290,7 @@ const Rtc = (() => {
       }
       if (m._c) {
         const p = parts.get(m._c) ?? [];
+        if (!p.length && parts.size > 7) parts.delete(parts.keys().next().value); // a message the link lost half of
         p[m.i] = m.d;
         parts.set(m._c, p);
         if (p.filter(x => x !== undefined).length < m.n) return;

@@ -1,11 +1,12 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta
       name="viewport"
       content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
     />
+    <title>LyricDock</title>
     <link rel="stylesheet" href="style.css" />
   </head>
   <body class="paused">
@@ -204,7 +205,7 @@
       </div>
     </div>
     <div id="dot" data-block="Link status">Reconnecting…</div>
-    <div id="toast" data-block="Toast"></div>
+    <div id="toast" role="status" data-block="Toast"></div>
     <div id="pairAsk">
       <div class="pa-card">
         <div class="pa-title">Connect <b id="pairName"></b>?</div>
@@ -215,10 +216,15 @@
         </div>
       </div>
     </div>
-    <div id="settings">
+    <div id="settings" role="dialog" aria-modal="true" aria-label="Settings">
       <div class="sl-modal">
         <div class="sl-modal-container">
           <div class="sl-modal-header">
+            <button id="sback" class="sl-modal-close-btn" aria-label="Back to all settings">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M10 3L5 8l5 5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
             <h1>Settings</h1>
             <input id="sfind" type="search" placeholder="Search settings" aria-label="Search settings" />
             <button id="speek" class="sl-text-btn" aria-pressed="false">Preview</button>

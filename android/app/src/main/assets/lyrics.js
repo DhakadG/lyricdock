@@ -310,6 +310,14 @@ const Lyrics = (() => {
   }
 
   function build(lyr) {
+    if (free) {
+      // another song: reading ahead in the last one is over
+      clearTimeout(backT);
+      cancelAnimationFrame(fling);
+      free = false;
+      drag = null;
+      BOX.classList.remove('free');
+    }
     data = lyr;
     lines = [];
     anchor = -2;
@@ -490,6 +498,7 @@ const Lyrics = (() => {
     e => {
       if (!synced || e.touches.length !== 1) return;
       cancelAnimationFrame(fling);
+      if (free) release(); // a finger that stops the glide and lifts again still hands the lyrics back
       drag = {
         x: e.touches[0].clientX,
         y: e.touches[0].clientY,
@@ -550,6 +559,15 @@ const Lyrics = (() => {
         fling = requestAnimationFrame(step);
       };
       fling = requestAnimationFrame(step);
+    },
+    { passive: true },
+  );
+  // Android took the touch over (a system gesture, a notification pulled down): no touchend comes.
+  BOX.addEventListener(
+    'touchcancel',
+    () => {
+      if (drag?.on) release();
+      drag = null;
     },
     { passive: true },
   );

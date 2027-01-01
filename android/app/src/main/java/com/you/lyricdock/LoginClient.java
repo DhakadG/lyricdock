@@ -26,6 +26,7 @@ class LoginClient extends WebViewClient implements Runnable, View.OnClickListene
     private final MainActivity app;
     private final String url;
     private FrameLayout overlay;
+    private WebView page;
     private boolean done;
 
     LoginClient(MainActivity app, String url) {
@@ -38,18 +39,23 @@ class LoginClient extends WebViewClient implements Runnable, View.OnClickListene
         if (overlay != null) {
             ((ViewGroup) overlay.getParent()).removeView(overlay);
             overlay = null;
+            page.destroy();
+            page = null;
+            if (app.login == this) app.login = null;
             return;
         }
         if (done) return;
         overlay = new FrameLayout(app);
         overlay.setBackgroundColor(Color.BLACK);
-        WebView w = new WebView(app);
+        WebView w = page = new WebView(app);
+        app.login = this;
         w.getSettings().setJavaScriptEnabled(true);
         w.getSettings().setDomStorageEnabled(true);
         w.setWebViewClient(this);
         overlay.addView(w, new FrameLayout.LayoutParams(-1, -1));
         Button close = new Button(app);
         close.setText("✕");
+        close.setContentDescription("Close the Spotify sign-in");
         close.setOnClickListener(this);
         overlay.addView(close, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
         app.root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
@@ -67,6 +73,12 @@ class LoginClient extends WebViewClient implements Runnable, View.OnClickListene
     @Override
     public void onClick(View v) {
         finish("");
+    }
+
+    // Android's back button: a page back inside the sign-in, then out of it.
+    void back() {
+        if (page != null && page.canGoBack()) page.goBack();
+        else finish("");
     }
 
     private void finish(String result) {

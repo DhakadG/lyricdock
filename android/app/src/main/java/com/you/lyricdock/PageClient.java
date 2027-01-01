@@ -26,7 +26,14 @@ class PageClient extends WebViewClient {
         // colours.
         if (url.startsWith(PlayerWatch.ART_URL)) {
             byte[] b = PlayerWatch.art;
-            if (b == null) return null;
+            if (b == null) // answered here: returning null would ask the real internet for it
+                return new WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        404,
+                        "Not Found",
+                        new HashMap<String, String>(),
+                        new java.io.ByteArrayInputStream(new byte[0]));
             Map<String, String> h = new HashMap<String, String>();
             h.put("Access-Control-Allow-Origin", "*");
             return new WebResourceResponse(

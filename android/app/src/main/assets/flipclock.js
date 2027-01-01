@@ -25,7 +25,7 @@ const Flip = (() => {
     const h = new Date().getHours(),
       a = S().nightFrom ?? 22,
       b = S().nightTo ?? 7;
-    return a < b ? h >= a && h < b : h >= a || h < b;
+    return a <= b ? h >= a && h < b : h >= a || h < b; // (the same hour: never, as night mode has it)
   };
   const theme = () =>
     S().clockTheme === 'auto' ? (nightNow() ? 'dark' : 'light') : S().clockTheme === 'light' ? 'light' : 'dark';

@@ -22,7 +22,7 @@
           next?.addEventListener('statechange', () => {
             if (next.state !== 'installed' || !navigator.serviceWorker.controller) return; // first install: nothing to replace
             if (Settings.S.autoUpdate) window.lyricdockApplyUpdate();
-            else window.notice?.('A new version of LyricDock is ready - Settings -> Updates', 6000);
+            else window.notice?.('A new version of LyricDock is ready: Settings → Updates', 6000);
           });
         });
         setInterval(() => reg.update().catch(() => {}), 30 * 60000);
@@ -280,7 +280,7 @@
         ? 'Local network allowed - Spotify on your computer can connect'
         : s === 'denied'
           ? 'Blocked: allow "Local network" for this site in the address bar\'s site settings'
-          : 'Not decided yet - you can allow it any time in Settings -> Connection',
+          : 'Not decided yet - you can allow it any time in Settings → Connection',
       6000,
     );
     window.settingsRender?.();

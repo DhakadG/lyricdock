@@ -1,7 +1,7 @@
 # LyricDock — layout map and block names
 
 One vocabulary for the design file (Figma "Dumpyard" → page _LyricDock · Design File_), this document, and the phone.
-On the phone: **Settings → Layout → Show block names** draws a dashed outline and the name on every block below (`data-block` attributes in `index.html`).
+On the phone: **Settings → Developer → Show block names** draws a dashed outline and the name on every block below (`data-block` attributes in `index.html`).
 
 ## The 9 layouts (Settings → Layout → Layout)
 

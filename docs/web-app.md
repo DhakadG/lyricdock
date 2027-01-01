@@ -115,7 +115,7 @@ browser hides its local addresses behind random `.local` names.
   - **Firefox:** no API for either, so the option is hidden.
 - **Keyboard** (computers): Space play/pause, ←/→ previous/next, ↑/↓ Spotify's volume, F full screen. The mouse wheel
   scrolls the lyrics.
-- **System media controls** (_Settings → Screen → System media controls_, on by default): the song goes into Media
+- **System media controls** (_Settings → Notifications → System media controls_, on by default): the song goes into Media
   Session, so the OS media overlay and the keyboard's play / next / previous keys control Spotify. A browser shows a
   page's Media Session only while it plays audio, so a 10 s loop of -67 dBFS noise plays along (`shim.js` `media`,
   the phone's media-notification path): inaudible, but not digital silence, which browsers treat as not playing (and

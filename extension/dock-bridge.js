@@ -107,12 +107,14 @@
     SCHEMA_KEY = 'lyricdock:schema',
     DIRTY_BY = 'lyricdock:dirtyBy';
   const okSettings = s => s && typeof s === 'object' && !Array.isArray(s) && JSON.stringify(s).length < 20000;
+  const noKeys = ({ apiKey, videoKey, spClientId, ...S }) => S;
   const settingsFor = code => (code && readJson(SET_BY, {})[code]) || readJson(SETTINGS_KEY, {});
-  function saveSettings(code, S) {
-    writeJson(SETTINGS_KEY, S);
+  // keep: a key typed in the panel while the phone is away waits here until the phone has it.
+  function saveSettings(code, S, keep) {
+    writeJson(SETTINGS_KEY, noKeys(S));
     if (code) {
       const by = readJson(SET_BY, {});
-      by[code] = S;
+      by[code] = keep ? S : noKeys(S);
       writeJson(SET_BY, by);
     }
   }
@@ -395,6 +397,7 @@
       const m = safe(() => JSON.parse(e.data), null);
       if (!m?._c) return w.onmessage?.({ data: e.data });
       const p = parts.get(m._c) ?? [];
+      if (!p.length && parts.size > 7) parts.delete(parts.keys().next().value); // a message the link lost half of
       p[m.i] = m.d;
       parts.set(m._c, p);
       if (p.filter(x => x !== undefined).length === m.n) {
@@ -716,7 +719,7 @@
     const S = settingsFor(code);
     sendTo(s, {
       type: 'hello',
-      last: S,
+      last: noKeys(S), // (keys stay on the screen they were typed on)
       presets: readJson(PRESETS_KEY, {}),
       paired: !!code,
       desk: deskName(),
@@ -749,7 +752,6 @@
 
   const URI = /^spotify:[a-z]+:[A-Za-z0-9:._-]+$/;
   // API keys / client IDs stay on the phone they were typed on: never in presets, exports or broadcasts.
-  const noKeys = ({ apiKey, videoKey, spClientId, ...S }) => S;
   function onMessage(data, from) {
     const m = safe(() => JSON.parse(data), null);
     if (!m || typeof m !== 'object') return;
@@ -939,6 +941,16 @@
     }
   }
 
+  // The queue was emptied to be put back in another order: should Spotify refuse that, the songs go back as they were.
+  async function refill(want, had) {
+    const uris = l => l.map(t => ({ uri: t.uri }));
+    try {
+      await Spicetify.addToQueue(uris(want));
+    } catch (e) {
+      await Spicetify.addToQueue(uris(had)).catch(() => {});
+      throw e;
+    }
+  }
   async function act(cmd, uri, uid) {
     try {
       if (cmd === 'queueAdd') await Spicetify.addToQueue([{ uri }]);
@@ -951,7 +963,7 @@
           .filter(t => t?.uri);
         if (queued.length) await Spicetify.removeFromQueue(queued.map(t => ({ uri: t.uri, uid: t.uid })));
         const rest = queued.filter(t => !(t.uri === uri && (!uid || t.uid === uid)));
-        await Spicetify.addToQueue([{ uri }, ...rest.map(t => ({ uri: t.uri }))]);
+        await refill([{ uri }, ...rest], queued);
       } else if (cmd === 'like' || cmd === 'unlike') {
         const L = Spicetify.Platform.LibraryAPI;
         try {
@@ -1003,7 +1015,7 @@
         at = rest.indexOf(dest) + (after ? 1 : 0);
       rest.splice(at, 0, it);
       await Spicetify.removeFromQueue(queued.map(t => ({ uri: t.uri, uid: t.uid })));
-      await Spicetify.addToQueue(rest.map(t => ({ uri: t.uri })));
+      await refill(rest, queued);
       return { ok: true };
     } catch (e) {
       return { ok: false, error: String(e?.message || e).slice(0, 120) };
@@ -1516,18 +1528,57 @@
       fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`)
         .then(x => (x.ok ? x.json() : []))
         .catch(() => []);
-    let hits = await search(`${m.title} ${m.artist_name}`);
-    if (!hits.length) hits = await search(m.title || '');
-    if (dur) hits = hits.filter(h => Math.abs(h.duration - dur) < 5); // title-only search can hit other songs
+    // A search finds the words anywhere (a cover, somebody else's song of that name): a hit must be this song by name too.
+    const norm = s =>
+        String(s ?? '')
+          .toLowerCase()
+          .normalize('NFKD')
+          .replace(/\p{M}/gu, '')
+          .replace(/\s*[([][^)\]]*[)\]]|\s+-\s+.*$/g, '')
+          .replace(/[^\p{L}\p{N}]+/gu, ' ')
+          .trim(),
+      latin = s => /[a-z]/.test(s),
+      close = (a, b) => {
+        const A = norm(a),
+          B = norm(b);
+        if (!A || !B || latin(A) !== latin(B)) return true; // another script can't be compared: the length decides
+        const w = new Set(B.split(' '));
+        return (
+          A === B ||
+          A.startsWith(B + ' ') ||
+          B.startsWith(A + ' ') ||
+          A.replace(/ /g, '') === B.replace(/ /g, '') ||
+          (w.size > 1 && A.split(' ').filter(x => w.has(x)).length * 2 > w.size)
+        );
+      },
+      // The artist: one word in common is enough ("Harrdy Sandhu" / "Hardy Sandhu").
+      by = h => {
+        const A = norm(m.artist_name),
+          B = norm(h.artistName),
+          w = new Set(B.split(' ').filter(x => x.length > 2));
+        return (
+          !A || !B || latin(A) !== latin(B) || A === B || A.split(' ').some(x => w.has(x) && x !== 'the' && x !== 'and')
+        );
+      },
+      fits = h => close(m.title, h.trackName) && by(h) && (!dur || Math.abs(h.duration - dur) < 5);
+    let hits = (await search(`${m.title} ${m.artist_name}`)).filter(fits);
+    if (!hits.length) hits = (await search(m.title || '')).filter(fits);
     const r = hits.sort(
       (a, b) => !!b.syncedLyrics - !!a.syncedLyrics || Math.abs(a.duration - dur) - Math.abs(b.duration - dur),
     )[0];
     if (r?.syncedLyrics) {
       const lines = r.syncedLyrics
         .split('\n')
-        .map(s => s.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)/))
-        .filter(Boolean)
-        .map(([, mm, ss, s]) => ({ t: Math.round((+mm * 60 + +ss) * 1000), s }));
+        .flatMap(s => {
+          const x = /^\s*((?:\[\d+:\d+(?:[.:]\d+)?\])+)\s*(.*)/.exec(s); // "[00:12.00][01:30.00]text": a line sung twice
+          return x
+            ? [...x[1].matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)].map(([, mm, ss]) => ({
+                t: Math.round((+mm * 60 + +ss.replace(':', '.')) * 1000),
+                s: x[2],
+              }))
+            : [];
+        })
+        .sort((a, b) => a.t - b.t);
       return { kind: 'line', lines: withEnds(lines), writers: [], source: 'LRCLIB' };
     }
     if (r?.plainLyrics)
@@ -2036,8 +2087,8 @@
   function change(k, v) {
     const S = settingsFor(panelPhone);
     S[k] = v;
-    saveSettings(panelPhone, S);
     const l = panelPhone ? linkFor(panelPhone) : openLinks()[0];
+    saveSettings(panelPhone, S, !l);
     if (l) sendTo(l, { type: 'set', k, v });
     else if (panelPhone) dirty(panelPhone, true);
     preview(S);
@@ -2066,10 +2117,12 @@
       return s;
     }
     if (x.type === 'range') {
-      const out = h('span', { className: 'ld-val' }, `${v}${x.unit ?? ''}`);
+      const say = n => (x.pct ? `${Math.round(n * 100)} %` : `${n}${x.unit ?? ''}`);
+      const out = h('span', { className: 'ld-val' }, say(v));
+      out.say = say;
       const r = h('input', { type: 'range', min: x.min, max: x.max, step: x.step, value: v });
       r.oninput = () => {
-        out.textContent = `${r.value}${x.unit ?? ''}`;
+        out.textContent = say(+r.value);
         change(x.k, +r.value);
       };
       r.dataset.k = x.k;
@@ -2112,6 +2165,7 @@
       ),
       control(x, S),
     );
+    for (const c of r.querySelectorAll('input,select')) c.setAttribute('aria-label', x.label);
     r.dataset.row = x.k;
     return r;
   }
@@ -2126,7 +2180,7 @@
       if (c.type === 'checkbox') c.checked = !!v;
       else if (String(c.value) !== String(v)) c.value = v;
       const out = panel.querySelector(`[data-out="${c.dataset.k}"]`);
-      if (out && c.type === 'range') out.textContent = `${v}${out.textContent.replace(/^[-\d.]+/, '')}`;
+      if (out && c.type === 'range') out.textContent = out.say?.(v) ?? v;
     }
     preview(S);
   }
@@ -2249,8 +2303,9 @@
           desc: g.desc,
         })),
       ]);
-    const src = list.find(([c]) => c === 'Source');
-    (src ? src[1] : list[0][1]).push({
+    // (the phone's own names for its categories: settings.js CATS)
+    for (const l of list) l[0] = { View: 'Look', Device: 'This screen', System: 'App' }[l[0]] ?? l[0];
+    list[0][1].push({
       id: 'presets',
       label: 'Presets',
       icon: I.presets,
@@ -2280,7 +2335,7 @@
     renderPanel(true);
     if (k)
       setTimeout(() => {
-        const r = main?.querySelector(`[data-row="${CSS.escape(String(k))}"]`);
+        const r = main?.querySelector(`[data-row="${window.CSS.escape(String(k))}"]`);
         if (r) {
           r.scrollIntoView({ block: 'center' });
           r.classList.add('flash');
@@ -2542,7 +2597,7 @@
                 {},
                 s.running && !s.scanned
                   ? `Asking phones on ${[s.ip ? 'this network' : '', s.account ? 'your Spotify account' : ''].filter(Boolean).join(' and ') || 'this network'}.`
-                  : 'Open LyricDock on the phone and connect it to the same Wi-Fi (or sign it in to your Spotify account in its Settings → Playback source), then search again.',
+                  : 'Open LyricDock on the phone and connect it to the same Wi-Fi (or sign it in to your Spotify account in its Settings → Music), then search again.',
               ),
             ),
             s.running && !s.scanned

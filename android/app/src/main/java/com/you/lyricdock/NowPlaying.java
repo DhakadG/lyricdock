@@ -73,6 +73,18 @@ final class NowPlaying implements Runnable {
             a.runOnUiThread(new UiOp(a, UiOp.JS, 0, "window.dockWidgets && dockWidgets()"));
     }
 
+    // The dock was closed: nobody tells the widgets when the music stops any more, so they stop claiming it plays.
+    static void stopped(Context ctx) {
+        try {
+            JSONObject o = new JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}"));
+            if (!o.optBoolean("playing")) return;
+            long now = System.currentTimeMillis();
+            o.put("posMs", o.optLong("posMs") + Math.max(0, now - o.optLong("atMs", now)));
+            push(ctx, o.put("playing", false).toString());
+        } catch (Exception ignored) {
+        }
+    }
+
     // Does what the widgets show play on this phone, in the player s comes from?
     static boolean onPhone(Context ctx, CarSong s) {
         if (s == null) return false;

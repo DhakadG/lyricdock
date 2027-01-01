@@ -25,9 +25,18 @@ public class InstallReceiver extends BroadcastReceiver {
                     "Tap to reopen the dock"); // Android 10+ blocks a plain startActivity here
             return;
         }
+        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1);
+        // Cancelled, no room, another signature: the page would say "installing" for good.
+        if (status > PackageInstaller.STATUS_SUCCESS) {
+            Updater.failed(
+                    status == PackageInstaller.STATUS_FAILURE_ABORTED
+                            ? "cancelled"
+                            : String.valueOf(
+                                    intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)));
+            return;
+        }
         // Not device owner: Android wants the user to confirm the install.
-        if (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)
-                == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             @SuppressWarnings("deprecation") // the typed overload is API 33+, minSdk is 26
             Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
             if (confirm != null) ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));

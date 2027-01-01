@@ -129,7 +129,7 @@ $('bgc').addEventListener('webglcontextrestored', () => {
 });
 // Half the CSS-pixel size (a quarter of the device's): identical under this much blur, and it's what lets the
 // phone's GPU (Adreno 505) hold 60fps - full size ran the whole app at 32-42fps.
-// Settings -> Advanced -> Performance -> Background resolution (default 0.5).
+// Settings -> Performance -> Background resolution (default 0.5).
 function sizeBg() {
   const c = $('bgc');
   c.width = Math.round(innerWidth * S.bgRes);
@@ -149,7 +149,7 @@ function kawarp() {
       transitionDuration: S.bgFade,
       scale: 1,
     });
-    // Frame-rate cap (Settings -> Advanced -> Performance): Kawarp's own loop, minus the frames the cap skips.
+    // Frame-rate cap (Settings -> Performance): Kawarp's own loop, minus the frames the cap skips.
     const k = kw;
     k.renderLoop = t => {
       if (!k.isPlaying) return;
@@ -910,21 +910,25 @@ function handle(m) {
 }
 
 // ---- automatic pairing by Spotify account: listen while signed in; a desktop asking shows the Allow prompt.
+let denyAsk = null; // the question on screen: a second computer asking answers it with no, instead of sharing its buttons
 Rtc.onAsk(
   (name, digits) =>
     new Promise(resolve => {
+      denyAsk?.();
       $('pairName').textContent = name;
       $('pairDigits').textContent = digits;
       document.body.classList.add('pair-ask');
       const done = ok => {
         document.body.classList.remove('pair-ask');
         clearTimeout(t);
+        denyAsk = null;
         if (ok) notice(`Paired with ${name}`);
         resolve(ok);
       };
       $('pairAllow').onclick = () => done(true);
       $('pairDeny').onclick = () => done(false);
       const t = setTimeout(() => done(false), 60000); // unanswered: treat as deny
+      denyAsk = () => done(false);
     }),
 );
 setInterval(() => {
@@ -1479,7 +1483,8 @@ $('bar').addEventListener('click', e => {
     document.body.classList.contains('scrubbing')
   )
     return;
-  seek(Math.round((e.clientX / innerWidth) * P.dur));
+  const r = $('bar').getBoundingClientRect(); // (inset at the corners: not the whole width)
+  seek(Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * P.dur));
 });
 
 // Keep-alive for the bridge: an adb-forwarded socket can stay "open" on the PC after the phone end dies,
@@ -1511,12 +1516,15 @@ setInterval(() => {
 }, 1000);
 
 // ---- settings + presets live on the desktop too (Spicetify LocalStorage), so a new phone starts configured.
+// Never the keys: they stay on the screen they were typed on (and in the LyricDock account, sync.js).
 let syncT;
+const noKeys = () => ({ ...S, apiKey: '', videoKey: '', spClientId: '' });
 Settings.onChange(() => {
   clearTimeout(syncT);
-  syncT = setTimeout(() => send({ type: 'settings', S }), 400);
+  syncT = setTimeout(() => send({ type: 'settings', S: noKeys() }), 400);
 });
-Settings.onPreset((action, name) => send({ type: 'preset', action, name, S }));
+Settings.onPreset((action, name) => send({ type: 'preset', action, name, S: noKeys() }));
+window.bridgeUp = () => performance.now() - SRC.bridge.at < 5000; // Spotify on the computer is talking to this screen
 
 // ---- notch + rounded corners. Android reports the camera cutout's safe insets and each corner's radius
 // (CSS px); they change with rotation. The progress bar floats just above the edge, and its ends are pulled

@@ -42,6 +42,7 @@ public class MainActivity extends Activity
     static volatile MainActivity current; // for MediaReceiver (notification buttons)
     static volatile boolean volKeys = true;
     android.net.wifi.WifiManager.WifiLock wifiLock;
+    LoginClient login; // Spotify's sign-in page, while it is up
     boolean dev;
 
     // Called on the server thread.
@@ -726,7 +727,8 @@ public class MainActivity extends Activity
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (web != null) web.evaluateJavascript("!!(window.dockBack&&dockBack())", this);
+        if (login != null) login.back();
+        else if (web != null) web.evaluateJavascript("!!(window.dockBack&&dockBack())", this);
     }
 
     @Override
@@ -760,6 +762,7 @@ public class MainActivity extends Activity
         if (current == this) {
             current = null;
             MediaNotif.set(this, new CarSong(), 0, 0); // its buttons would do nothing from now on
+            NowPlaying.stopped(this);
         }
         // The page would go on running without a screen, next to the new one's: both renewing the same Spotify sign-in.
         try {

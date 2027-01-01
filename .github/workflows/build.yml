@@ -36,10 +36,14 @@ jobs:
       - name: Tests
         shell: pwsh
         run: |
-          foreach ($t in 'tests/roman.test.js', 'tests/cloud.test.mjs', 'tests/sign.test.mjs') {
-            node $t
-            if ($LASTEXITCODE) { throw "$t failed" }
+          foreach ($t in Get-ChildItem tests/*.test.* | Where-Object Name -ne 'sso.test.mjs') {
+            node $t.FullName
+            if ($LASTEXITCODE) { throw "$($t.Name) failed" }
           }
+
+      - name: README settings table matches the app
+        shell: pwsh
+        run: node scripts/settings-table.cjs --check
 
       - name: Android SDK platform 34
         shell: pwsh

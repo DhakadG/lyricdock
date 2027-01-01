@@ -5,10 +5,11 @@ const Settings = (() => {
   // (tap on the phone, hover in Spotify's panel). Defaults here ARE the shipped default config ("Reset all").
   const dyn = s => s.bg === 'dynamic' || s.bg === 'artist';
   const app = !window.LYRICDOCK_WEB; // the Android app (the web shim sets LYRICDOCK_WEB before this runs): phone-only rows
-  // The tree (2026-10 cleanup): everyday sections hold what most people change; fine-tuning lives in Advanced (with
-  // sub-headings) and debugging aids in Developer. `local`: this device's hardware or network, never synced (sync.js).
+  // The tree (2026-10 cleanup): PLAN below lays the sections out; debugging aids live in Developer. `local`: this device's hardware or network, never synced (sync.js).
   const mot = s => s.motionArt || s.bg === 'motion' || s.bg === 'motionblur';
-  const flipUp = s => s.clockStyle === 'flip' || ['clock', 'clocksplit'].includes(s.layout);
+  const flipUp = s => (s.clock !== 'off' && s.clockStyle === 'flip') || ['clock', 'clocksplit'].includes(s.layout);
+  const nightHours = s => s.night || s.bright === 'schedule' || (flipUp(s) && s.clockTheme === 'auto'); // all three use them
+  const clockUp = s => s.clock !== 'off' || ['clock', 'clocksplit'].includes(s.layout); // the clock can be on screen
   // The rows are defined in RAW (in the order they were added); PLAN below lays them out: which section each sits in,
   // in what order, under which heading. A row is named by its key, or by its label when it has none (actions).
   const RAW = [
@@ -44,7 +45,7 @@ const Settings = (() => {
     },
     {
       k: 'progress',
-      label: 'Progress bar',
+      label: 'Progress bar position',
       type: 'choice',
       def: 'art',
       opts: [
@@ -76,7 +77,7 @@ const Settings = (() => {
     { group: 'Now playing', icon: 'note', cat: 'View', desc: 'The cover and the song details around the lyrics.' },
     {
       k: 'motionArt',
-      label: 'Animated covers (Apple Music)',
+      label: 'Animated covers',
       type: 'toggle',
       def: true,
       help: 'Albums that have an animated cover in Apple Music play it in place of the still cover (looped, silent, sized to this screen). Found through LyricDock cloud and kept on the phone, so a replayed album uses no data. Albums without one keep the still cover.',
@@ -111,7 +112,7 @@ const Settings = (() => {
     },
     {
       k: 'heartLikedOnly',
-      label: 'Only on liked songs',
+      label: 'Heart only on liked songs',
       type: 'toggle',
       def: true,
       when: s => s.showLiked,
@@ -212,6 +213,7 @@ const Settings = (() => {
     },
     {
       k: 'size',
+      pct: true,
       label: 'Text size',
       type: 'range',
       min: 0.6,
@@ -237,7 +239,7 @@ const Settings = (() => {
     },
     {
       k: 'align',
-      label: 'Alignment',
+      label: 'Text alignment',
       type: 'choice',
       def: 'left',
       opts: [
@@ -259,6 +261,7 @@ const Settings = (() => {
     },
     {
       k: 'lineOpacity',
+      pct: true,
       label: 'Other lines brightness',
       type: 'range',
       min: 0.15,
@@ -336,6 +339,7 @@ const Settings = (() => {
       k: 'outDelay',
       label: 'Delay per output',
       desc: 'Bluetooth, speakers, calibrate, tap along, latency',
+      help: 'A delay of its own for each speaker or headphones. LyricDock remembers it and uses it whenever the music plays there. Set it by tapping along.',
       type: 'custom',
       def: {},
       local: true,
@@ -346,6 +350,7 @@ const Settings = (() => {
       k: 'srcOrder',
       label: 'Lyrics sources',
       desc: 'Source preference, priority, order, LRCLIB, Spotify, Apple Music, Spicy Lyrics, NetEase, Kugou, QQ Music',
+      help: 'Drag to reorder: higher sources win. Switch one off to never use it.',
       type: 'custom',
       render: () => window.sourceList?.(),
       // Word-synced from anywhere first, then line-synced, then plain. NetEase / Kugou / QQ Music are found by name
@@ -415,7 +420,7 @@ const Settings = (() => {
     },
     {
       k: 'trackAnim',
-      label: 'Next / previous',
+      label: 'Song change',
       type: 'choice',
       def: 'slide',
       opts: [
@@ -431,7 +436,7 @@ const Settings = (() => {
     },
     {
       k: 'ppAnim',
-      label: 'Play / pause',
+      label: 'Play and pause',
       type: 'choice',
       def: 'both',
       opts: [
@@ -481,7 +486,8 @@ const Settings = (() => {
     },
     {
       k: 'bgDim',
-      label: 'Dim',
+      pct: true,
+      label: 'Dim the background',
       type: 'range',
       min: 0,
       max: 0.8,
@@ -492,7 +498,8 @@ const Settings = (() => {
     },
     {
       k: 'bgSpeed',
-      label: 'Motion speed',
+      pct: true,
+      label: 'Background speed',
       type: 'range',
       min: 0,
       max: 1.5,
@@ -512,7 +519,8 @@ const Settings = (() => {
     },
     {
       k: 'bgWarp',
-      label: 'Warp',
+      pct: true,
+      label: 'Background warp',
       type: 'range',
       min: 0,
       max: 1,
@@ -523,7 +531,8 @@ const Settings = (() => {
     },
     {
       k: 'bgSaturation',
-      label: 'Vibrance',
+      pct: true,
+      label: 'Background vibrance',
       type: 'range',
       min: 0.3,
       max: 2.5,
@@ -691,6 +700,7 @@ const Settings = (() => {
     },
     {
       k: 'brightDay',
+      pct: true,
       label: 'Day brightness',
       type: 'range',
       min: 0.02,
@@ -703,6 +713,7 @@ const Settings = (() => {
     },
     {
       k: 'brightNight',
+      pct: true,
       label: 'Night brightness',
       type: 'range',
       min: 0.02,
@@ -731,8 +742,8 @@ const Settings = (() => {
       def: 22,
       unit: ':00',
       local: true,
-      when: s => s.night || s.bright === 'schedule',
-      help: 'Hour (24-hour clock) night mode starts.',
+      when: nightHours,
+      help: 'When the night starts: for night mode, the day and night brightness, and automatic clock colours.',
     },
     {
       k: 'nightTo',
@@ -744,12 +755,12 @@ const Settings = (() => {
       def: 7,
       unit: ':00',
       local: true,
-      when: s => s.night || s.bright === 'schedule',
-      help: 'Hour (24-hour clock) night mode ends.',
+      when: nightHours,
+      help: 'When the night ends. The same hour as the start means never.',
     },
     {
       k: 'timeStyle',
-      label: 'Time of day',
+      label: 'Time in the corner',
       desc: 'Shows the current time in any layout',
       type: 'choice',
       def: 'off',
@@ -826,7 +837,7 @@ const Settings = (() => {
     },
     {
       k: 'lockLine',
-      label: 'Where the line shows',
+      label: 'Where the lyric line shows',
       type: 'choice',
       def: 'top',
       local: true,
@@ -882,7 +893,7 @@ const Settings = (() => {
     },
     {
       k: 'clockStyle',
-      label: 'Style',
+      label: 'Clock style',
       type: 'choice',
       def: 'flip',
       opts: [
@@ -894,7 +905,7 @@ const Settings = (() => {
     },
     {
       k: 'clockTheme',
-      label: 'Card colour',
+      label: 'Clock colours',
       type: 'choice',
       def: 'dark',
       opts: [
@@ -903,7 +914,7 @@ const Settings = (() => {
         ['auto', 'Automatic (light by day, dark at night)'],
       ],
       when: flipUp,
-      help: 'Dark: off-white puff-print numerals on black paper cards. Light: black numerals on off-white paper cards. Automatic: dark during the night hours (Screen → Night starts / ends at), light the rest of the day. Press and hold the clock to swap colours any time; the cards flip over to the new colour.',
+      help: 'Dark: off-white puff-print numerals on black paper cards. Light: black numerals on off-white paper cards. Automatic: dark during the night hours (Settings → Screen → Night), light the rest of the day. Press and hold the clock to swap colours any time; the cards flip over to the new colour.',
     },
     {
       k: 'clock24',
@@ -918,10 +929,10 @@ const Settings = (() => {
     },
     {
       k: 'clockSeconds',
-      label: 'Show seconds',
+      label: 'Show seconds on the clock',
       type: 'toggle',
       def: false,
-      when: s => s.clock !== 'off' && s.clockStyle === 'flip',
+      when: s => flipUp(s) && s.layout !== 'clocksplit',
       help: 'A third card for seconds. Tapping the clock toggles it too.',
     },
     {
@@ -937,18 +948,19 @@ const Settings = (() => {
         ['whoosh', 'Whoosh (air)'],
         ['soft', 'Soft tap'],
       ],
-      when: s => s.clock !== 'off' && s.clockStyle === 'flip',
+      when: flipUp,
       help: 'Made on the phone (no audio files) and timed to each flap: every card clacks as it lands, so several changing at once rattle like a departure board. Airport board: a sharp plastic clack with the next flap rattling. Mechanical: the rush of the falling flap, then the clack. Silent during night mode.',
     },
     {
       k: 'clockVolume',
-      label: 'Sound volume',
+      pct: true,
+      label: 'Flip sound volume',
       type: 'range',
       min: 0.05,
       max: 1,
       step: 0.05,
       def: 0.4,
-      when: s => s.clock !== 'off' && s.clockSound !== 'off',
+      when: s => flipUp(s) && s.clockSound !== 'off',
       help: "Loudness of the flip sound (relative to the phone's media volume).",
     },
     {
@@ -1029,7 +1041,7 @@ const Settings = (() => {
     },
     {
       k: 'listenMic',
-      label: 'Microphone',
+      label: 'Microphone for Listen',
       type: 'choice',
       def: 'phone',
       local: true,
@@ -1042,7 +1054,7 @@ const Settings = (() => {
     },
     {
       k: 'listenFrom',
-      label: 'Listen to',
+      label: 'Listen through',
       type: 'choice',
       def: 'mic',
       local: true,
@@ -1096,7 +1108,7 @@ const Settings = (() => {
       type: 'text',
       def: '',
       placeholder: '32 hex characters',
-      when: () => !window.Web?.loggedIn(),
+      when: () => !window.Web?.loggedIn(), // (another ID would break the sign-in that is there)
       desc: `From developer.spotify.com - redirect URI ${window.LYRICDOCK_WEB ? location.origin : 'http://127.0.0.1:8976'}/callback. No client secret needed.`,
       help: 'developer.spotify.com/dashboard → Create app → Web API, add the redirect URI above → copy the Client ID. Development mode allows 5 users (added by email under User Management); the app owner needs Premium.',
     },
@@ -1132,14 +1144,8 @@ const Settings = (() => {
       type: 'action',
       text: () => 'New code',
       desc: 'Unpairs every computer: connect again with Find devices.',
+      sure: true,
       run: () => {
-        if (!window.pairArmed) {
-          window.pairArmed = true;
-          setTimeout(() => {
-            window.pairArmed = false;
-          }, 4000);
-          return window.notice?.('Tap New code again: every computer must pair again');
-        }
         try {
           localStorage.removeItem('dock:pair');
         } catch (e) {}
@@ -1149,7 +1155,7 @@ const Settings = (() => {
     },
     {
       label: 'Kiosk mode',
-      desc: 'Full screen, starts on boot, silent updates. Leave it to use the phone normally (tap twice).',
+      desc: 'Full screen, starts on boot, silent updates. Leave it to use the phone normally.',
       type: 'action',
       when: () => {
         try {
@@ -1159,19 +1165,12 @@ const Settings = (() => {
         }
       },
       text: () => 'Leave',
+      sure: true,
       run: () => {
-        if (window.kioskArmed) {
-          try {
-            Dock.leaveKiosk();
-          } catch (e) {}
-          window.notice?.('Kiosk mode is off');
-          return;
-        }
-        window.kioskArmed = true;
-        setTimeout(() => {
-          window.kioskArmed = false;
-        }, 4000);
-        window.notice?.('Tap Leave again to turn kiosk mode off');
+        try {
+          Dock.leaveKiosk();
+        } catch (e) {}
+        window.notice?.('Kiosk mode is off');
       },
       help: 'Kiosk mode was turned on by setup-phone.ps1. Leaving it gives the phone back its normal home screen, status bar and lock screen.',
     },
@@ -1196,7 +1195,7 @@ const Settings = (() => {
       desc: app ? 'New versions from GitHub Releases install on their own' : 'New versions load on their own',
       type: 'toggle',
       def: true,
-      help: 'Checks GitHub Releases shortly after start and every 6 hours. In kiosk mode updates install silently; otherwise Android asks once.',
+      help: 'Checks GitHub Releases shortly after start and every 6 hours. In kiosk mode updates install silently; otherwise Android asks once. An important fix can still install while this is off.',
     },
     {
       k: 'channel',
@@ -1283,7 +1282,7 @@ const Settings = (() => {
     },
     {
       k: 'miniLayout',
-      label: 'Layout',
+      label: 'Miniplayer layout',
       type: 'choice',
       def: 'auto',
       opts: [
@@ -1296,7 +1295,7 @@ const Settings = (() => {
     },
     {
       k: 'miniProgress',
-      label: 'Progress bar',
+      label: 'Miniplayer progress bar',
       type: 'toggle',
       def: true,
       when: () => !!window.lyricdockMini?.supported,
@@ -1304,7 +1303,7 @@ const Settings = (() => {
     },
     {
       k: 'miniArt',
-      label: 'Cover change',
+      label: 'Miniplayer cover change',
       type: 'choice',
       def: 'shuffle',
       opts: [
@@ -1317,7 +1316,7 @@ const Settings = (() => {
     },
     {
       k: 'miniTitle',
-      label: 'Title change',
+      label: 'Miniplayer title change',
       type: 'choice',
       def: 'spring',
       opts: [
@@ -1391,6 +1390,7 @@ const Settings = (() => {
       label: 'Everything',
       type: 'action',
       text: () => 'Clear all',
+      sure: true,
       run: () => window.dockStorage?.clear('all'),
       info: () => window.dockStorage?.text('total') ?? '',
       help: 'Clears all of the above. Your settings stay.',
@@ -1422,6 +1422,7 @@ const Settings = (() => {
     { type: 'heading', label: 'Lyrics' },
     {
       k: 'anchor',
+      pct: true,
       label: 'Active line position',
       desc: 'How far down the screen the current line sits',
       type: 'range',
@@ -1472,7 +1473,7 @@ const Settings = (() => {
     },
     {
       k: 'dotsGap',
-      label: 'Interlude dots after a gap of',
+      label: 'Dots after a gap of',
       type: 'range',
       min: 2,
       max: 12,
@@ -1484,6 +1485,7 @@ const Settings = (() => {
     },
     {
       k: 'glowStrength',
+      pct: true,
       label: 'Glow strength',
       type: 'range',
       min: 0.2,
@@ -1496,6 +1498,7 @@ const Settings = (() => {
     },
     {
       k: 'liftAmount',
+      pct: true,
       label: 'Lift amount',
       type: 'range',
       min: 0.2,
@@ -1570,7 +1573,7 @@ const Settings = (() => {
     },
     {
       k: 'nextChipSecs',
-      label: 'Up next chip for the last',
+      label: 'Show it for the last',
       type: 'range',
       min: 5,
       max: 45,
@@ -1583,7 +1586,7 @@ const Settings = (() => {
     { type: 'heading', label: 'Animated covers' },
     {
       k: 'motionQuality',
-      label: 'Quality',
+      label: 'Animated cover quality',
       type: 'choice',
       def: 'auto',
       opts: [
@@ -1597,7 +1600,7 @@ const Settings = (() => {
     },
     {
       k: 'motionWarm',
-      label: 'Load the next one early',
+      label: 'Load the next animated cover early',
       type: 'toggle',
       def: true,
       when: mot,
@@ -1614,6 +1617,7 @@ const Settings = (() => {
     { type: 'heading', label: 'Performance' },
     {
       k: 'bgRes',
+      pct: true,
       label: 'Background resolution',
       type: 'range',
       min: 0.2,
@@ -1670,6 +1674,7 @@ const Settings = (() => {
     { type: 'heading', label: 'Screen' },
     {
       k: 'nightDim',
+      pct: true,
       label: 'Night dimming',
       type: 'range',
       min: 0,
@@ -1682,6 +1687,7 @@ const Settings = (() => {
     },
     {
       k: 'nightWarm',
+      pct: true,
       label: 'Night warmth',
       type: 'range',
       min: 0,
@@ -1711,7 +1717,7 @@ const Settings = (() => {
     },
     {
       k: 'edgeMode',
-      label: 'Notch & edge spacing',
+      label: 'Notch and edge spacing',
       desc: 'Auto reads the camera cutout and rounded corners from the phone',
       type: 'choice',
       def: 'auto',
@@ -1795,7 +1801,7 @@ const Settings = (() => {
     },
     {
       k: 'clockLayout',
-      label: 'Arrangement',
+      label: 'Clock arrangement',
       type: 'choice',
       def: 'auto',
       opts: [
@@ -1803,12 +1809,12 @@ const Settings = (() => {
         ['side', 'Side by side'],
         ['stacked', 'Stacked'],
       ],
-      when: s => s.clock !== 'off' && s.clockStyle === 'flip',
+      when: s => flipUp(s) && s.layout !== 'clocksplit',
       help: 'Follow the screen: cards side by side in landscape, stacked in portrait.',
     },
     {
       k: 'clockCards',
-      label: 'Show the cards',
+      label: 'Show the clock cards',
       type: 'toggle',
       def: true,
       when: flipUp,
@@ -1816,7 +1822,8 @@ const Settings = (() => {
     },
     {
       k: 'clockScale',
-      label: 'Size',
+      pct: true,
+      label: 'Clock size',
       type: 'range',
       min: 0.5,
       max: 1,
@@ -1828,6 +1835,7 @@ const Settings = (() => {
     },
     {
       k: 'clockDigitGap',
+      pct: true,
       label: 'Gap between digits',
       type: 'range',
       min: 0,
@@ -1839,6 +1847,7 @@ const Settings = (() => {
     },
     {
       k: 'clockGroupGap',
+      pct: true,
       label: 'Gap between hours and minutes',
       type: 'range',
       min: 0,
@@ -1850,25 +1859,26 @@ const Settings = (() => {
     },
     {
       k: 'clockDim',
-      label: 'Dim',
+      pct: true,
+      label: 'Dim the clock',
       type: 'range',
       min: 0,
       max: 0.85,
       step: 0.05,
       def: 0,
-      when: s => s.clock !== 'off',
+      when: clockUp,
       help: 'Darkens the clock (for a bedroom at night).',
     },
     {
       k: 'clockSoundEvery',
-      label: 'Sound with seconds on',
+      label: 'Flip sound with seconds on',
       type: 'choice',
       def: 'minute',
       opts: [
         ['minute', 'Only when the minute changes'],
         ['all', 'Every flip'],
       ],
-      when: s => s.clock !== 'off' && s.clockSound !== 'off' && s.clockSeconds,
+      when: s => flipUp(s) && s.clockSound !== 'off' && s.clockSeconds,
       help: 'A tick every second gets tiring: by default only the minute flip makes a sound.',
     },
     {
@@ -1960,91 +1970,251 @@ const Settings = (() => {
     },
   ];
 
-  // Sections, in the rail's order: where the music comes from first, then how it looks, the device, the account and
-  // system, and the fine-tuning last (Advanced, Developer). '## X' starts a heading inside a section. A header's own
-  // icon / description come from RAW unless given here.
+  // The menu, top to bottom. Each section sits under one of four captions (CATS); `brief` is the line under its name in
+  // the phone's list. In `rows`, '## X' starts a heading and '>> X' starts the fold at the end of a section: settings few
+  // people touch, one tap away but next to what they belong to (there is no separate Advanced section).
+  const CATS = { Music: 'Music', View: 'Look', Device: 'This screen', System: 'App' };
   const PLAN = [
     {
       group: 'Music',
       icon: 'source',
       cat: 'Music',
-      desc: 'Where the music comes from - Spotify, another app, the music around you - and where lyrics come from.',
+      brief: 'Spotify, other apps, Android Auto, Listen',
+      desc: 'Where the music comes from: Spotify, another app, or the music around you.',
       rows: [
         'source',
+        '## Spotify',
+        'Spotify account',
+        'spClientId',
+        '## Other apps and the car',
+        'Music from other apps',
+        'Android Auto',
         '## Listen',
         'Name the song playing near me',
         'listenMic',
         'listenFrom',
-        '## Other apps',
-        'Music from other apps',
-        '## Spotify',
-        'Spotify account',
-        'spClientId',
-        '## Lyrics sources',
-        'srcOrder',
       ],
     },
-    { group: 'Layout', rows: ['layout', 'artSide', 'progress', 'orientation'] },
-    { group: 'Now playing' }, // (as defined)
+    {
+      group: 'Lyrics sources',
+      icon: 'layers',
+      cat: 'Music',
+      brief: 'Which lyrics win, Spicy Lyrics key',
+      desc: 'Which lyrics are shown when several sources have the song. The topmost one that has it wins.',
+      rows: ['srcOrder', 'apiKey'],
+    },
+    {
+      group: 'Layout',
+      brief: 'Screen layout, cover side, progress bar',
+      rows: ['layout', 'artSide', '## Progress bar', 'progress', 'times'],
+    },
+    {
+      group: 'Now playing',
+      brief: 'Cover, like button, song details',
+      rows: [
+        'accent',
+        'albumLine',
+        'marquee',
+        'spin',
+        '## Animated covers',
+        'motionArt',
+        'coverShape',
+        '## Like button',
+        'showLiked',
+        'heartLikedOnly',
+        'heartPos',
+        '## Audio quality',
+        'showQuality',
+        'qualityIcon',
+        '## Tags',
+        'nextChip',
+        'nextChipSecs',
+        'sourceBadge',
+        'tagPos',
+        '>> Fine-tuning',
+        'motionQuality',
+        'motionWarm',
+        'motionBadge',
+      ],
+    },
     {
       group: 'Lyrics',
+      brief: 'Font, size, colours, script, timing',
       desc: 'How the lyrics look, the script they are written in, their timing and what shows with them.',
       rows: [
         'font',
         'size',
         'weight',
         'align',
+        'lineGap',
+        '## Colours',
         'lineColor',
         'lineOpacity',
         'duetColors',
         '## Script',
         'roman',
-        '## Sync',
+        '## Timing',
         'offset',
         'outDelay',
         '## What shows',
         'countdown',
         'dots',
+        'dotsGap',
         'credits',
         'hideExplicit',
       ],
     },
-    { group: 'Animations' },
-    { group: 'Background' },
-    { group: 'Controls' },
+    {
+      group: 'Animations',
+      brief: 'Scrolling, glow, song changes',
+      rows: [
+        '## Scrolling',
+        'scroll',
+        'scrollBack',
+        '## Sung words',
+        'glow',
+        'glowStrength',
+        'lift',
+        'liftAmount',
+        'letters',
+        'lettersMin',
+        'blurLines',
+        'blurAmount',
+        '## Song changes and buttons',
+        'trackAnim',
+        'ppAnim',
+        'animSpeed',
+        '>> Fine-tuning',
+        'anchor',
+        'scrollLead',
+      ],
+    },
+    { group: 'Background', brief: 'Moving cover, video, colour, dimming' },
+    {
+      group: 'Controls',
+      brief: 'Buttons, gestures, volume keys',
+      rows: [
+        'hideAfter',
+        '## Buttons',
+        'qsEnabled',
+        'showShuffle',
+        'showLists',
+        'showVolume',
+        'volKeys',
+        '## Gestures',
+        'swipe',
+        'doubleTapLike',
+        'tapSeek',
+        'seekComp',
+      ],
+    },
     {
       group: 'Screen',
+      brief: 'Rotation, brightness, night mode, battery',
+      desc: 'Rotation, sleep, brightness, night mode and the corner with the time and battery.',
       rows: [
+        'orientation',
         'awake',
         'sleepAfter',
+        'burnIn',
+        'Full screen',
+        'Kiosk mode',
+        '## Brightness',
         'bright',
         'brightDay',
         'brightNight',
+        '## Night',
         'night',
         'nightFrom',
         'nightTo',
-        '## Status bar',
+        'nightDim',
+        'nightWarm',
+        '## Time and battery',
         'timeStyle',
         'battery',
         'battStyle',
         'statPos',
-        '## Notification & lock screen',
-        'mediaNotif',
-        'lockLyric',
-        'lockLine',
-        'lockShow',
-        'notices',
+        '>> Notch and edges',
+        'edgeMode',
+        'notchPad',
+        'edgePad',
+        'cornerPad',
       ],
     },
-    { group: 'Clock' },
-    { group: 'Account', desc: 'Your LyricDock sign-in, and what follows you to your other screens.' },
-    { group: 'Connection' },
-    { group: 'Updates' },
-    { group: 'Miniplayer' },
-    { group: 'Storage' },
-    { group: 'Presets' },
-    { group: 'Advanced', cat: 'Advanced' },
-    { group: 'Developer', cat: 'Advanced' },
+    {
+      group: 'Clock',
+      brief: 'Flip clock, colours, sound',
+      rows: [
+        'clock',
+        'clockAfter',
+        'clockCaption',
+        '## Look',
+        'clockStyle',
+        'clockTheme',
+        'clock24',
+        'clockSeconds',
+        'clockLayout',
+        'clockDim',
+        '## Sound',
+        'clockSound',
+        'clockVolume',
+        'clockSoundEvery',
+        'clockHaptic',
+        '>> Fine-tuning',
+        'clockIntro',
+        'clockAnim',
+        'clockCards',
+        'clockScale',
+        'clockDigitGap',
+        'clockGroupGap',
+      ],
+    },
+    {
+      group: 'Notifications',
+      icon: 'bell',
+      cat: 'Device',
+      brief: 'Media player, lock screen, widgets, notices',
+      desc: 'The player in the notification shade, lyrics on the lock screen, widgets, and the notices inside LyricDock.',
+      rows: ['mediaNotif', 'lockLyric', 'lockLine', 'lockShow', 'widgetAccent', 'notices'],
+    },
+    {
+      group: 'Performance',
+      icon: 'gauge',
+      cat: 'Device',
+      brief: 'For slow phones and smoother motion',
+      desc: 'If this screen stutters, start at the top. Presets has a ready-made Smooth look for slow phones.',
+      rows: ['glass', 'bgFps', 'bgRes', 'bgBlur', 'renderDistance'],
+    },
+    { group: 'Miniplayer', cat: 'Device', brief: 'The small always-on-top window' },
+    {
+      group: 'Account',
+      cat: 'System',
+      brief: 'LyricDock sign-in, sync',
+      desc: 'Your LyricDock sign-in, and what follows you to your other screens.',
+    },
+    {
+      group: 'Connection',
+      brief: 'Spotify on your computer, pairing code',
+      rows: [
+        'Status',
+        'Setup guide',
+        'Local network access',
+        'Pairing code',
+        '>> Fine-tuning',
+        'linkPath',
+        'relay',
+        'relayUrl',
+        'ice',
+      ],
+    },
+    {
+      group: 'Updates',
+      brief: 'New versions, release notes, installing',
+      desc: 'New versions, release notes, and how LyricDock opens.',
+    },
+    { group: 'Storage', brief: 'Saved covers and lyrics, clearing them' },
+    { group: 'Presets', brief: 'Ready-made looks, export and import' },
+    { group: 'Developer', cat: 'System', brief: 'Connection log, block names' },
   ];
   function arrange(raw, plan) {
     const id = x => x.k || x.label,
@@ -2062,6 +2232,7 @@ const Settings = (() => {
       }
     }
     const used = new Set(),
+      placed = new Set(plan.flatMap(p => p.rows ?? [])), // rows another section asks for by name
       out = [];
     for (const p of plan) {
       const { rows, ...head } = p;
@@ -2070,18 +2241,26 @@ const Settings = (() => {
       const list = rows
         ? [
             ...(order.get(p.group) ?? []).filter(x => !id(x) && x.type !== 'heading'),
-            ...rows.map(r => (r.startsWith('## ') ? { type: 'heading', label: r.slice(3) } : byId.get(r))),
+            ...rows.map(r =>
+              r.startsWith('## ')
+                ? { type: 'heading', label: r.slice(3) }
+                : r.startsWith('>> ')
+                  ? { type: 'fold', label: r.slice(3) }
+                  : byId.get(r),
+            ),
           ]
-        : (order.get(p.group) ?? []).filter(x => x.type === 'heading' || !id(x) || !used.has(id(x)));
+        : (order.get(p.group) ?? []).filter(
+            x => x.type === 'heading' || !id(x) || !(used.has(id(x)) || placed.has(id(x))),
+          );
       for (const x of list) {
         if (!x) continue;
-        if (x.type !== 'heading') used.add(id(x));
+        if (x.type !== 'heading' && x.type !== 'fold') used.add(id(x));
         out.push(x);
       }
     }
-    // A row PLAN misses still shows (never lost to a reorganisation): at the end of Advanced's own section list.
+    // A row PLAN misses still shows (never lost to a reorganisation): in a section of its own at the end.
     const left = [...byId.values()].filter(x => !used.has(id(x)));
-    if (left.length) out.push({ group: 'More', icon: 'sliders', cat: 'Advanced', desc: 'Not yet sorted.' }, ...left);
+    if (left.length) out.push({ group: 'More', icon: 'sliders', cat: 'System', desc: 'Not yet sorted.' }, ...left);
     return out;
   }
   const SCHEMA = arrange(RAW, PLAN);
@@ -2127,6 +2306,7 @@ const Settings = (() => {
     spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5',
     phone: 'M7 2.5h10v19H7zM11 18.5h2',
     clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.2 2',
+    bell: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4',
     gauge: 'M4 17a8 8 0 1 1 16 0M12 17l4.2-5.3M3 17h2M19 17h2',
     disk: 'M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
     source: 'M4 15v-3a8 8 0 0 1 16 0v3M4 14.5h3v6H4zM17 14.5h3v6h-3z',
@@ -2148,6 +2328,7 @@ const Settings = (() => {
     spark: '#64D2FF',
     phone: '#8E8E93',
     clock: '#5E5CE6',
+    bell: '#FF375F',
     gauge: '#30D158',
     disk: '#64D2FF',
     source: '#FF453A',
@@ -2162,6 +2343,7 @@ const Settings = (() => {
   };
   const KEY = window.LYRICDOCK_MINI ? 'dock:settings:mini' : 'dock:settings'; // the miniplayer's own look (mini.js)
   const defaults = Object.fromEntries(SCHEMA.filter(x => x.k).map(x => [x.k, x.def]));
+  const fresh1 = v => (v && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v); // lists are never shared with the defaults
   let saved = null;
   try {
     saved = JSON.parse(localStorage.getItem(window.LYRICDOCK_MINI ? 'dock:settings' : KEY));
@@ -2191,15 +2373,24 @@ const Settings = (() => {
       });
     return o;
   };
-  const S = fix({ ...defaults, ...saved });
+  const S = fix(fresh1({ ...defaults, ...saved }));
   const listeners = [];
   let presets = {},
     presetHook = () => {};
+  let saveT = 0;
   const save = () => {
+    clearTimeout(saveT);
+    saveT = 0;
     try {
       localStorage.setItem(KEY, JSON.stringify(S));
     } catch (e) {}
   };
+  // A slider being dragged: written once it rests (and when the page goes away), not at every step.
+  const saveSoon = () => {
+    clearTimeout(saveT);
+    saveT = setTimeout(save, 300);
+  };
+  for (const e of ['pagehide', 'visibilitychange']) window.addEventListener(e, () => saveT && save(), true);
   const notify = (k, v) => listeners.forEach(f => f(k, v));
 
   // Keys and the Spotify Client ID are no look to reset: without the Client ID the Spotify sign-in stops working.
@@ -2210,14 +2401,17 @@ const Settings = (() => {
       d = defaults[k];
     if (typeof v !== typeof d || v === null || Array.isArray(v) !== Array.isArray(d)) return false;
     if (x.opts) return x.opts.some(o => o[0] === v);
+    if (k === 'srcOrder')
+      return v.length < 60 && v.every(y => typeof y === 'string' && /^-?[^:]{1,40}:(word|line|static)$/.test(y));
+    if (k === 'outDelay') return Object.values(v).every(y => Number.isFinite(y) && Math.abs(y) <= 5000);
     return typeof v !== 'number' || (v >= (x.min ?? -Infinity) && v <= (x.max ?? Infinity));
   };
 
-  // Every change is saved immediately - sliders included (not only on release).
+  // Every change counts at once (sliders included, not only on release).
   function set(k, v, rerender = true) {
     if (S[k] !== v) window.beforeSet?.(k, v); // features.js: the layout morph reads where everything is before it moves
     S[k] = v;
-    save();
+    (rerender ? save : saveSoon)();
     notify(k, v);
     if (rerender) render();
   }
@@ -2231,9 +2425,11 @@ const Settings = (() => {
   };
   const fmt = (x, v) => {
     v = +v;
+    if (x.pct) return `${Math.round(v * 100)} %`;
+    if (x.unit === ':00') return S.clock24 === '24' ? `${v}:00` : `${v % 12 || 12} ${v < 12 ? 'AM' : 'PM'}`; // as the clock shows it
     if (x.unit === 'ms') return `${v > 0 ? '+' : ''}${v} ms`;
     if (x.unit === 's') return `${v} s`;
-    if (x.unit) return `${+v.toFixed(2)}${x.unit}`;
+    if (x.unit) return `${+v.toFixed(2)}${/^[a-z]/i.test(x.unit) ? ' ' : ''}${x.unit}`;
     return String(+v.toFixed(2)); // 6, 1.5, 0.35 - no trailing zeros
   };
 
@@ -2254,12 +2450,19 @@ const Settings = (() => {
       fill.style.left = Math.min(f, c) * 100 + '%';
       fill.style.width = Math.abs(f - c) * 100 + '%';
       val.textContent = fmt(x, v);
+      input.setAttribute('aria-valuetext', val.textContent);
       reset.style.visibility = +v === x.def ? 'hidden' : 'visible';
     };
     // Touch-safe: the native range input grabs any touch that lands on it, which hijacks scrolling the sheet.
     // It is visual only here; a drag must go sideways (>8px, more horizontal than vertical) before it moves the
     // value, a vertical swipe scrolls as normal (touch-action: pan-y). Taps step it (see `end`).
-    input.tabIndex = -1;
+    // (Keyboard and screen readers use the input itself.)
+    input.setAttribute('aria-label', x.label);
+    input.oninput = () => {
+      const v = +input.value;
+      paint(v);
+      set(x.k, v, false);
+    };
     const valueAt = cx => {
       const r = tw.getBoundingClientRect(),
         f = Math.min(1, Math.max(0, (cx - r.left) / r.width));
@@ -2324,7 +2527,8 @@ const Settings = (() => {
     // - / + buttons: one notch per tap, repeating while held.
     const nudge = (label, dir) => {
       const b = el('button', 'sl-sp-slider-step', label);
-      b.setAttribute('aria-label', dir < 0 ? 'Less' : 'More');
+      b.setAttribute('aria-label', `${x.label}: ${dir < 0 ? 'less' : 'more'}`);
+      b.onclick = e => e.detail === 0 && step(dir); // (a key press or a screen reader; fingers go through pointerdown)
       let t = 0;
       const stop = () => {
         clearTimeout(t);
@@ -2356,19 +2560,58 @@ const Settings = (() => {
     return wrap;
   }
 
+  // Something that can't be taken back: the first tap asks, on the button itself (a notice could be switched off).
+  const ask = (b, run) => {
+    const label = b.textContent;
+    let t = 0;
+    b.onclick = () => {
+      clearTimeout(t);
+      if (b.classList.contains('sure')) {
+        b.classList.remove('sure');
+        b.textContent = label;
+        return run();
+      }
+      b.classList.add('sure');
+      b.textContent = 'Tap again';
+      t = setTimeout(() => {
+        b.classList.remove('sure');
+        b.textContent = label;
+      }, 4000);
+    };
+    return b;
+  };
+  // Two or three short options: side by side, one tap instead of a list.
+  const short = x => x.opts.length <= 3 && x.opts.every(o => o[1].length <= 9);
+  function segments(x) {
+    const g = el('div', 'st-seg');
+    g.setAttribute('role', 'radiogroup');
+    g.setAttribute('aria-label', x.label);
+    for (const [v, name] of x.opts) {
+      const b = el('button', S[x.k] === v ? 'on' : '', name);
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', S[x.k] === v);
+      b.onclick = () => S[x.k] !== v && set(x.k, v);
+      g.append(b);
+    }
+    return g;
+  }
+
   function control(x) {
     if (x.type === 'info') return el('span', 'sl-sp-description', x.value());
     if (x.type === 'action') {
       const box = el('div', 'sl-presets'),
         b = el('button', 'sl-text-btn', x.text());
-      b.onclick = () => x.run();
+      b.setAttribute('aria-label', `${x.label}: ${b.textContent}`);
+      if (x.sure) ask(b, x.run);
+      else b.onclick = () => x.run();
       box.append(b, el('span', 'sl-sp-description', x.info?.() ?? '')); // info is optional
       return box;
     }
     if (x.type === 'io') {
       const box = el('div', 'sl-presets sl-io'),
         ta = el('textarea', 'sl-input');
-      ta.placeholder = 'Settings JSON';
+      ta.placeholder = 'Paste exported settings here';
+      ta.setAttribute('aria-label', 'Exported settings');
       ta.rows = 3;
       const btn = (label, fn) => {
         const b = el('button', 'sl-text-btn', label);
@@ -2381,10 +2624,11 @@ const Settings = (() => {
           const { apiKey, videoKey, spClientId, ...rest } = S;
           ta.value = JSON.stringify(rest);
           ta.select();
+          let ok = false;
           try {
-            document.execCommand('copy');
-            window.notice?.('Settings copied');
+            ok = document.execCommand('copy');
           } catch (e) {}
+          window.notice?.(ok ? 'Settings copied' : 'Copy the text in the box');
         }),
         btn('Import', () => {
           let o = null;
@@ -2392,9 +2636,8 @@ const Settings = (() => {
             o = JSON.parse(ta.value);
           } catch (e) {}
           if (!o || typeof o !== 'object' || Array.isArray(o))
-            return window.notice?.('That is not LyricDock settings JSON');
-          load(o);
-          window.notice?.('Settings imported');
+            return window.notice?.('That is not an export from LyricDock');
+          undoable('Settings imported', () => load(o));
         }),
       );
       return box;
@@ -2407,7 +2650,9 @@ const Settings = (() => {
         spellcheck: false,
         autocomplete: 'off',
       });
-      i.onchange = () => set(x.k, i.value.trim());
+      i.setAttribute('aria-label', x.label);
+      i.onchange = () => set(x.k, i.value.trim(), false); // (no redraw: the next tap would hit a control that is gone)
+      i.onkeydown = e => e.key === 'Enter' && i.blur();
       return i;
     }
     if (x.type === 'presets') {
@@ -2435,15 +2680,29 @@ const Settings = (() => {
       };
       const name = el('input', 'sl-input');
       name.placeholder = 'New preset name';
+      name.setAttribute('aria-label', 'New preset name');
+      sel.setAttribute('aria-label', 'Preset');
+      const del = ask(el('button', 'sl-text-btn', 'Delete'), () => presetHook('delete', sel.value.slice(2)));
+      const mine = () => (del.style.display = sel.value.startsWith('u:') ? '' : 'none'); // built-in ones stay
+      sel.onchange = mine;
+      mine();
       box.append(
         sel,
         btn('Apply', () => {
           const p = pick();
-          if (p) load(p);
+          if (p) undoable(`${sel.value.slice(2)} applied`, () => load(p));
         }),
-        btn('Delete', () => sel.value.startsWith('u:') && presetHook('delete', sel.value.slice(2))),
+        del,
         name,
-        btn('Save current', () => name.value.trim() && presetHook('save', name.value.trim().slice(0, 40))),
+        btn('Save current', () => {
+          const n = name.value.trim().slice(0, 40);
+          if (!n) return name.focus();
+          // Own presets are kept in Spotify on the computer: without it there is nowhere to put one.
+          if (!window.bridgeUp?.())
+            return window.notice?.('Connect Spotify on your computer first: presets are saved there');
+          presetHook('save', n);
+          window.notice?.(`${n} saved`);
+        }),
       );
       return box;
     }
@@ -2452,11 +2711,14 @@ const Settings = (() => {
         i = el('input');
       i.type = 'checkbox';
       i.checked = !!S[x.k];
+      i.setAttribute('aria-label', x.label);
+      i.setAttribute('role', 'switch');
       i.onchange = () => set(x.k, i.checked);
       l.append(i, el('span', 'sl-sp-toggle-track'));
       return l;
     }
     if (x.type === 'choice') {
+      if (short(x)) return segments(x);
       const s = el('select', 'sl-sp-select');
       for (const [v, name] of x.opts) {
         const o = el('option', null, name);
@@ -2464,16 +2726,52 @@ const Settings = (() => {
         o.selected = S[x.k] === v;
         s.append(o);
       }
+      s.setAttribute('aria-label', x.label);
       s.onchange = () => set(x.k, s.value);
       return s;
     }
     return slider(x);
   }
 
-  // ---- sheet: an icon rail of sections (a strip along the top in portrait), one section at a time on the right with
-  // its category, description and a Reset; the search box in the header searches every section at once.
+  // ---- sheet: a list of sections under four captions, and one section at a time. Wide screens show both side by side; an
+  // upright phone shows the list first and opens a section over it (#settings data-page: home, section, search). The
+  // search box searches every section at once.
   let cur = null,
-    query = '';
+    query = '',
+    page = 'home',
+    undo = null; // { text, snap, t }: what the last reset / preset / import replaced
+  const opened = new Set(); // explanations and folds that are open (a redraw keeps them)
+  const upright = matchMedia('(orientation: portrait) and (max-width: 699px)');
+  const sheet = () => document.getElementById('settings');
+  function undoable(text, run) {
+    const snap = JSON.stringify(S);
+    run();
+    clearTimeout(undo?.t);
+    undo = {
+      text,
+      snap,
+      t: setTimeout(() => {
+        undo = null;
+        render();
+      }, 12000),
+    };
+    render();
+  }
+  function undoBar() {
+    const bar = el('div', 'st-undo'),
+      b = el('button', 'sl-text-btn', 'Undo');
+    bar.setAttribute('role', 'status');
+    b.onclick = () => {
+      clearTimeout(undo.t);
+      Object.assign(S, JSON.parse(undo.snap));
+      undo = null;
+      save();
+      notify('*');
+      render();
+    };
+    bar.append(el('span', '', undo.text), b);
+    return bar;
+  }
   const svgI = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
   const groupKeys = g => {
     const out = [];
@@ -2486,14 +2784,36 @@ const Settings = (() => {
     const out = [];
     for (let j = SCHEMA.findIndex(x => x.group === g) + 1; j < SCHEMA.length && !SCHEMA[j].group; j++)
       if (!SCHEMA[j].when || SCHEMA[j].when(S)) out.push(SCHEMA[j]);
-    return out.filter((x, i) => x.type !== 'heading' || (out[i + 1] && out[i + 1].type !== 'heading'));
+    const cap = x => x.type === 'heading' || x.type === 'fold';
+    return out.filter((x, i) => !cap(x) || (out[i + 1] && !cap(out[i + 1])));
   };
+  // In search results: the section a row lives in; a tap opens it there.
+  const chip = (where, x) => {
+    const c = el('button', 'st-chip', where);
+    c.onclick = e => {
+      e.stopPropagation();
+      go(where, nameOf(x));
+    };
+    return c;
+  };
+  const nameOf = x => x.k || x.label || '';
   function makeRow(x, where) {
-    if (x.type === 'heading') return el('div', 'st-sub', x.label);
+    if (x.type === 'heading') {
+      const h = el('div', 'st-sub', x.label);
+      h.setAttribute('role', 'heading');
+      h.setAttribute('aria-level', '3');
+      return h;
+    }
     if (x.type === 'custom') {
       const r = el('div', 'sl-sp-row st-custom');
+      if (where) {
+        const lab = el('div', 'sl-sp-label', x.label || '');
+        lab.append(chip(where, x));
+        r.append(lab);
+      }
       const c = x.render?.();
       if (c) r.append(c);
+      if (x.k) r.dataset.row = x.k;
       return r;
     }
     const row = el(
@@ -2503,21 +2823,23 @@ const Settings = (() => {
     const lw = el('div', 'sl-sp-label-wrap');
     const lab = el('div', 'sl-sp-label', x.label);
     if (where) {
-      const c = el('button', 'st-chip', where);
-      c.onclick = e => {
-        e.stopPropagation();
-        go(where);
-      };
-      lab.append(c);
+      lab.append(chip(where, x));
     }
     if (x.help) {
       // ⓘ: tap to expand the explanation under the label (hover shows it too, via title)
       const hb = el('button', 'sl-help-btn', 'i');
       hb.title = x.help;
-      hb.setAttribute('aria-label', 'What does this do?');
+      hb.setAttribute('aria-label', `About ${x.label}`);
+      const key = `?${nameOf(x)}`,
+        show = on => {
+          row.classList.toggle('help-open', on);
+          hb.setAttribute('aria-expanded', on);
+          opened[on ? 'add' : 'delete'](key);
+        };
+      show(opened.has(key));
       hb.onclick = e => {
         e.stopPropagation();
-        row.classList.toggle('help-open');
+        show(!opened.has(key));
       };
       lab.append(hb);
     }
@@ -2528,90 +2850,225 @@ const Settings = (() => {
     row.append(lw, c);
     if (c.querySelector('select')) row.classList.add('sl-sp-row--choice', ...(x.desc ? ['has-desc'] : [])); // narrow sheets stack these (no :has() on Chrome 99)
     if (x.help) row.append(el('div', 'sl-sp-help', x.help)); // full row width, under the label + control
-    if (x.k) row.dataset.row = x.k;
+    if (nameOf(x)) row.dataset.row = nameOf(x);
     return row;
   }
-  function go(g) {
+  // Opens a section; with a row (its key, or its label when it has none) scrolls there and lights it up.
+  function go(g, k) {
     cur = g;
+    page = 'section';
     query = '';
     const f = document.getElementById('sfind');
     if (f) f.value = '';
+    const rs = k ? visibleRows(g) : [],
+      at = rs.findIndex(x => nameOf(x) === k),
+      fold = rs.findIndex(x => x.type === 'fold');
+    if (fold >= 0 && at > fold) opened.add(`>${g}`);
     render();
+    const row = k && [...document.querySelectorAll('#settings [data-row]')].find(r => r.dataset.row === k);
+    if (!row) return;
+    row.scrollIntoView({ block: 'center' });
+    row.classList.add('flash');
+    setTimeout(() => row.classList.remove('flash'), 1700);
+  }
+  // One step back (Android's back button, the arrow in the header). false = already at the top: close the sheet.
+  function back() {
+    if (query) {
+      query = '';
+      findInput.value = '';
+      render();
+      return true;
+    }
+    if (!upright.matches || page === 'home') return false;
+    page = 'home';
+    render();
+    return true;
+  }
+  // Every word must be there; a word in the name counts more than one in the explanation.
+  const score = (x, g, words) => {
+    const name = x.label?.toLowerCase() ?? '',
+      all = `${name} ${x.desc || ''} ${x.help || ''} ${g} ${(x.opts ?? []).map(o => o[1]).join(' ')}`.toLowerCase();
+    if (!words.every(w => all.includes(w))) return 0;
+    return words.every(w => name.includes(w)) ? 3 : words.some(w => name.includes(w)) ? 2 : 1;
+  };
+  // Settings that only show once another one is on: search still finds them, and says which.
+  const NEEDS = {
+    coverShape: 'motionArt',
+    heartLikedOnly: 'showLiked',
+    heartPos: 'showLiked',
+    qualityIcon: 'showQuality',
+    tagPos: 'sourceBadge',
+    nextChipSecs: 'nextChip',
+    dotsGap: 'dots',
+    glowStrength: 'glow',
+    liftAmount: 'lift',
+    lettersMin: 'letters',
+    blurAmount: 'blurLines',
+    motionQuality: 'motionArt',
+    motionWarm: 'motionArt',
+    motionBadge: 'motionArt',
+    sleepAfter: 'awake',
+    brightDay: 'bright',
+    brightNight: 'bright',
+    nightFrom: 'night',
+    nightTo: 'night',
+    nightDim: 'night',
+    nightWarm: 'night',
+    battStyle: 'battery',
+    lockLyric: 'mediaNotif',
+    lockLine: 'lockLyric',
+    edgePad: 'edgeMode',
+    notchPad: 'edgeMode',
+    cornerPad: 'edgeMode',
+    clockAfter: 'clock',
+    clockStyle: 'clock',
+    clockTheme: 'clock',
+    clockSeconds: 'clock',
+    clockSound: 'clock',
+    clockVolume: 'clockSound',
+    clockSoundEvery: 'clockSound',
+    spin: 'layout',
+    artSide: 'layout',
+    videoKey: 'bg',
+    relayUrl: 'relay',
+  };
+  const groupOf = x => {
+    let i = SCHEMA.indexOf(x);
+    while (i >= 0 && !SCHEMA[i].group) i--;
+    return SCHEMA[i]?.group;
+  };
+  function needRow(x) {
+    const p = byKey(NEEDS[x.k]),
+      row = el('div', 'sl-sp-row st-need'),
+      lw = el('div', 'sl-sp-label-wrap'),
+      b = el('button', 'sl-text-btn', 'Show');
+    lw.append(el('div', 'sl-sp-label', x.label), el('div', 'sl-sp-description', `Depends on ${p.label}`));
+    b.setAttribute('aria-label', `Show ${p.label}`);
+    b.onclick = () => go(groupOf(p), p.k);
+    row.append(lw, b);
+    return row;
   }
   window.settingsRender = () => render();
   function render() {
     const body = document.querySelector('#settings .sl-modal-main-section');
     if (!body) return;
     const groups = SCHEMA.filter(x => x.group && visibleRows(x.group).length),
-      q = query.trim().toLowerCase(); // a section with nothing to show here (Miniplayer on the phone) stays out
+      words = query.trim().toLowerCase().split(/\s+/).filter(Boolean),
+      q = words.join(' '); // a section with nothing to show here (Miniplayer on the phone) stays out
     if (!groups.some(g => g.group === cur)) cur = groups[0].group;
-    const oldPane = body.querySelector('.st-pane'),
-      same = body.dataset.view === `${cur}|${q}`,
-      top = oldPane?.scrollTop ?? 0;
+    const view = `${page}|${cur}|${q}`,
+      oldPane = body.querySelector('.st-pane'),
+      same = body.dataset.view === view,
+      top = oldPane?.scrollTop ?? 0,
+      railTop = body.querySelector('.st-rail')?.scrollTop ?? 0;
+    // What has the focus (a switch just pressed, say) gets it back after the redraw.
+    const at = same && body.contains(document.activeElement) ? document.activeElement : null,
+      atRow = at?.closest('[data-row]'),
+      atTag = at?.tagName,
+      atNth = atRow ? [...atRow.querySelectorAll(atTag)].indexOf(at) : -1;
+    const narrow = upright.matches,
+      title = document.querySelector('#settings h1');
+    sheet().dataset.page = q ? 'search' : narrow ? page : 'section';
+    if (title) title.textContent = narrow && page === 'section' && !q ? cur : 'Settings';
     const rail = el('nav', 'st-rail');
+    rail.setAttribute('aria-label', 'Settings sections');
+    let cat = null,
+      card = null;
     for (const g of groups) {
+      if (g.cat !== cat) {
+        cat = g.cat;
+        rail.append(el('div', 'st-cat', CATS[cat] ?? cat));
+        rail.append((card = el('div', 'st-card')));
+      }
       const b = el('button', 'st-tab' + (!q && g.group === cur ? ' on' : ''));
-      b.innerHTML = `<i class="st-ico" style="background:${TINTS[g.icon] || '#8E8E93'}">${svgI(ICONS[g.icon] || '')}</i><span></span>`;
-      b.lastChild.textContent = g.group;
+      b.innerHTML = `<i class="st-ico" style="background:${TINTS[g.icon] || '#8E8E93'}">${svgI(ICONS[g.icon] || '')}</i><span><b></b><small></small></span>`;
+      b.querySelector('b').textContent = g.group;
+      b.querySelector('small').textContent = g.brief ?? '';
+      if (!q && !narrow && g.group === cur) b.setAttribute('aria-current', 'page');
       b.onclick = () => go(g.group);
-      rail.append(b);
+      card.append(b);
     }
     const pane = el('div', 'st-pane'),
       box = el('div', 'st-box');
-    const head = (badge, title, lead, extra) => {
-      const hd = el('div', 'st-head');
-      const tt = el('div', 'st-tt');
-      tt.append(el('div', 'st-cap', badge), el('div', 'st-title', title));
-      hd.append(tt);
+    const head = (title, lead, extra) => {
+      const hd = el('div', 'st-head'),
+        t = el('h2', 'st-title', title);
+      hd.append(t);
       if (extra) hd.append(extra);
       pane.append(hd);
       if (lead) pane.append(el('p', 'st-lead', lead));
     };
     if (q) {
-      let g = null,
-        n = 0;
+      const hits = [];
+      let g = null;
       for (const x of SCHEMA) {
         if (x.group) {
           g = x.group;
           continue;
         }
-        if (x.type === 'heading') continue;
-        if ((x.when && !x.when(S)) || !`${x.label} ${x.desc || ''} ${x.help || ''} ${g}`.toLowerCase().includes(q))
-          continue;
-        box.append(makeRow(x, g));
-        n++;
+        if (x.type === 'heading' || x.type === 'fold' || !x.label) continue;
+        const n = score(x, g, words),
+          off = x.when && !x.when(S);
+        if (!n || (off && !(x.k in NEEDS && byKey(NEEDS[x.k]) && !off1(byKey(NEEDS[x.k]))))) continue;
+        hits.push({ n: n - (off ? 0.5 : 0), x, g, off });
       }
+      hits.sort((a, b) => b.n - a.n);
+      box.append(...hits.map(h => (h.off ? needRow(h.x) : makeRow(h.x, h.g))));
       head(
-        `${n} result${n === 1 ? '' : 's'}`,
-        'Search',
-        n ? 'Change them here, or tap a section name to open it.' : 'Nothing matches. Try other words.',
+        `${hits.length} result${hits.length === 1 ? '' : 's'}`,
+        hits.length ? 'Change them here, or tap a section name to open it.' : 'Nothing matches. Try other words.',
       );
     } else {
       const g = groups.find(x => x.group === cur),
-        keys = groupKeys(cur);
+        keys = groupKeys(cur).filter(k => !OWN.includes(k));
       let r = null;
-      if (keys.length) {
+      if (keys.some(k => JSON.stringify(S[k]) !== JSON.stringify(defaults[k]))) {
         r = el('button', 'sl-group-reset', 'Reset');
-        r.onclick = () => {
-          for (const k of keys) if (!OWN.includes(k)) S[k] = defaults[k];
-          save();
-          notify('*');
-          render();
-          window.notice?.(`${cur} reset to defaults`);
-        };
+        r.setAttribute('aria-label', `Reset ${cur}`);
+        r.onclick = () =>
+          undoable(`${cur} is back to its defaults`, () => {
+            for (const k of keys) S[k] = fresh1(defaults[k]);
+            save();
+            notify('*');
+          });
       }
-      head(g.cat || 'Settings', g.group, g.desc, r);
-      for (const x of visibleRows(cur)) box.append(makeRow(x));
+      head(g.group, g.desc, r);
+      const rs = visibleRows(cur),
+        fold = rs.findIndex(x => x.type === 'fold'),
+        key = `>${cur}`;
+      for (const x of fold < 0 ? rs : rs.slice(0, fold)) box.append(makeRow(x));
+      if (fold >= 0) {
+        const rest = rs.slice(fold + 1),
+          b = el('button', 'st-fold');
+        b.append(el('span', '', rs[fold].label), el('small', '', `${rest.length}`));
+        b.setAttribute('aria-expanded', opened.has(key));
+        b.onclick = () => {
+          opened[opened.has(key) ? 'delete' : 'add'](key);
+          render();
+        };
+        box.append(b);
+        if (opened.has(key)) for (const x of rest) box.append(makeRow(x));
+      }
     }
+    if (undo) pane.prepend(undoBar());
     if (box.childElementCount) pane.append(box);
     const wrap = el('div', 'st-wrap');
     wrap.append(rail, pane);
     body.replaceChildren(wrap);
-    body.dataset.view = `${cur}|${q}`;
+    body.dataset.view = view;
     pane.scrollTop = same ? top : 0;
-    if (!same) rail.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    rail.scrollTop = railTop;
+    if (!same && !narrow) rail.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+    if (atNth >= 0)
+      [...pane.querySelectorAll('[data-row]')]
+        .find(r => r.dataset.row === atRow.dataset.row)
+        ?.querySelectorAll(atTag)
+        [atNth]?.focus({ preventScroll: true });
     window.onSettingsRender?.(); // toggles / choices re-render (sliders don't): the quick sheet follows
   }
+  upright.addEventListener?.('change', () => render()); // turned over: list + section side by side, or one at a time
+  const backBtn = document.getElementById('sback');
+  if (backBtn) backBtn.onclick = () => back();
   const findInput = document.getElementById('sfind');
   if (findInput)
     findInput.oninput = () => {
@@ -2620,28 +3077,32 @@ const Settings = (() => {
     };
 
   // A few settings as ready-made rows (the quick sheet in features.js): same controls, same live state as the full sheet.
-  const byKey = k => SCHEMA.find(x => x.k === k);
+  const byKey = k => SCHEMA.find(x => x.k === k),
+    off1 = x => !!x.when && !x.when(S);
   const rows = keys =>
     keys
       .map(byKey)
       .filter(x => x && (!x.when || x.when(S)))
       .map(x => makeRow(x));
   const open = () => {
+    page = 'home';
+    query = '';
+    if (findInput) findInput.value = '';
     render();
     document.body.classList.add('settings-open');
   };
   const close = () => document.body.classList.remove('settings-open');
-  const reset = () => {
-    Object.assign(S, defaults, Object.fromEntries(OWN.map(k => [k, S[k]])));
-    save();
-    notify('*');
-    render();
-  };
+  const reset = () =>
+    undoable('All settings are back to their defaults', () => {
+      Object.assign(S, fresh1(defaults), Object.fromEntries(OWN.map(k => [k, S[k]])));
+      save();
+      notify('*');
+    });
   // Apply a whole settings object (preset or the desktop's last settings). Unknown keys are ignored.
   function load(obj) {
     const o = fix({ ...obj, offsetV2: true }); // (layouts that were folded into others)
     for (const k of Object.keys(defaults))
-      if (k in o && valid(k, o[k]) && (!OWN.includes(k) || (o[k] && !S[k]))) S[k] = o[k];
+      if (k in o && valid(k, o[k]) && (!OWN.includes(k) || (o[k] && !S[k]))) S[k] = fresh1(o[k]);
     fix(S);
     save();
     notify('*');
@@ -2649,28 +3110,58 @@ const Settings = (() => {
   }
 
   // Serializable copy of the schema for the desktop panel (functions dropped; actions/info/presets are phone-only).
+  // Every section with all its rows, for the README's table (scripts/settings-table.cjs).
+  const outline = () => {
+    const out = [];
+    for (const x of SCHEMA) {
+      if (x.group) out.push({ group: x.group, rows: [] });
+      else if (x.label && !['heading', 'fold'].includes(x.type)) out[out.length - 1].rows.push(x);
+    }
+    return out;
+  };
   const schema = () =>
     SCHEMA.filter(x => x.group || (x.k && x.type !== 'info' && x.type !== 'custom'))
       .filter((x, i, a) => !x.group || (a[i + 1] && !a[i + 1].group)) // drop sections with nothing editable (Presets, Connection)
-      .map(({ group, k, label, type, def, opts, min, max, step, unit, desc, placeholder, help, icon, cat, local }) => ({
-        group,
-        k,
-        label,
-        type,
-        def,
-        opts,
-        min,
-        max,
-        step,
-        unit,
-        desc,
-        placeholder,
-        help,
-        icon: ICONS[icon],
-        tint: TINTS[icon],
-        cat,
-        local,
-      }));
+      .map(
+        ({
+          group,
+          k,
+          label,
+          type,
+          def,
+          opts,
+          min,
+          max,
+          step,
+          unit,
+          desc,
+          placeholder,
+          help,
+          icon,
+          cat,
+          local,
+          pct,
+        }) => ({
+          group,
+          k,
+          label,
+          type,
+          def,
+          opts,
+          min,
+          max,
+          step,
+          unit,
+          desc,
+          placeholder,
+          help,
+          icon: ICONS[icon],
+          tint: TINTS[icon],
+          cat,
+          local,
+          pct,
+        }),
+      );
   // A change from the desktop panel: only known keys, and only values of the default's type.
   const setRemote = (k, v) => {
     if (k in defaults && valid(k, v)) set(k, v);
@@ -2681,8 +3172,11 @@ const Settings = (() => {
     set,
     setRemote,
     schema,
+    outline,
     open,
     close,
+    back,
+    go,
     reset,
     load,
     fresh,

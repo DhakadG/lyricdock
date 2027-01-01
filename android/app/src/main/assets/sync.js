@@ -13,7 +13,26 @@ const Sync = (() => {
     SEEN = 'dock:syncSeen',
     DIRTY = 'dock:syncDirty';
   const KEYS = ['apiKey', 'videoKey', 'spClientId'];
-  let pulled = false,
+  // What was seen and what still waits belongs to one account: another one signing in on this screen starts over, or its
+  // own settings would look old and the first account's (the Spotify sign-in too) would be pushed over them.
+  const WHO = 'dock:syncWho';
+  let who = localStorage.getItem(WHO) || '';
+  const sameAccount = () => {
+    const id = String(Account.user()?.sub || '');
+    if (!id || id === who) return;
+    if (who) {
+      pulled = false;
+      dirty.clear();
+      setDirty();
+      setSeen(0);
+    }
+    who = id;
+    try {
+      localStorage.setItem(WHO, id);
+    } catch (e) {}
+  };
+  let failed = false, // the last try didn't reach the account
+    pulled = false,
     applying = false,
     pushT = 0,
     busy = null;
@@ -94,7 +113,9 @@ const Sync = (() => {
 
   async function pull() {
     if (scope() === 'off' || !Account.user()) return false;
+    sameAccount();
     const r = await call('GET');
+    failed = !r;
     if (!r) return false;
     pulled = true;
     if (r.v > seen() && r.data) apply(r);
@@ -105,12 +126,14 @@ const Sync = (() => {
   function push() {
     clearTimeout(pushT);
     pushT = setTimeout(async () => {
+      sameAccount();
       if (!pulled || scope() === 'off') return;
       if (sending.length) return push(); // one at a time
       const v = Math.max(Date.now(), seen() + 1);
       sending = [...dirty];
       dirty.clear(); // (a change made while this is on its way counts as new)
       const r = await call('PUT', { v, data: pack() }).catch(() => null);
+      failed = !r?.v;
       if (r?.v) setSeen(Math.max(seen(), r.v));
       else sending.forEach(k => dirty.add(k)); // pull() sends them, once the account answers
       sending = [];
@@ -168,9 +191,13 @@ const Sync = (() => {
     status: () =>
       scope() === 'off'
         ? 'Off'
-        : pulled
-          ? `Synced${seen() ? ` · ${new Date(seen()).toLocaleString()}` : ''}`
-          : 'Waiting for sign-in',
+        : !Account.user()
+          ? 'Waiting for sign-in'
+          : failed
+            ? "Can't reach your account right now - changes are sent once it answers"
+            : pulled
+              ? `Synced${seen() ? ` · ${new Date(seen()).toLocaleString()}` : ''}`
+              : 'Connecting…',
   };
 })();
 window.Sync = Sync;

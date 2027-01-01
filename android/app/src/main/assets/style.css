@@ -3677,22 +3677,27 @@ body:not(.bg-video) #ytbox {
 }
 .st-rail {
   flex: none;
-  width: 170px;
+  width: 190px;
   overflow-y: auto;
-  padding: 10px 8px 16px;
+  padding: 4px 8px 16px;
   border-right: 1px solid var(--hair);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   scrollbar-width: none;
 }
 .st-rail::-webkit-scrollbar {
   display: none;
 }
+.st-cat {
+  padding: 12px 8px 5px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--t2);
+}
 .st-tab {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
+  min-height: 40px;
   border: 0;
   background: none;
   color: rgba(255, 255, 255, 0.86);
@@ -3702,8 +3707,18 @@ body:not(.bg-video) #ytbox {
     500 0.8rem var(--font),
     system-ui;
   text-align: left;
-  white-space: nowrap;
   transition: background 0.15s;
+}
+.st-tab span {
+  flex: 1;
+  min-width: 0;
+}
+.st-tab b {
+  display: block;
+  font-weight: 500;
+}
+.st-tab small {
+  display: none;
 }
 /* System Settings look: a white glyph on a coloured rounded-square tile, a soft filled highlight for the open section. */
 .st-ico {
@@ -3746,17 +3761,10 @@ body:not(.bg-video) #ytbox {
   align-items: center;
   gap: 10px;
 }
-.st-tt {
+.st-title {
   flex: 1;
   min-width: 0;
-}
-.st-cap {
-  font-size: 0.68rem;
-  font-weight: 600;
-  color: var(--t3);
-  margin-bottom: 1px;
-}
-.st-title {
+  margin: 0;
   font-size: 1.3rem;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -3810,24 +3818,171 @@ body:not(.bg-video) #ytbox {
   padding: 3px 7px;
   border-radius: 5px;
 }
-@media (orientation: portrait) {
-  .st-wrap {
-    flex-direction: column;
+/* The fold at the end of a section: settings few people touch. */
+.st-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 0;
+  border-top: 1px solid var(--hair);
+  background: rgba(0, 0, 0, 0.18);
+  color: var(--t1);
+  font:
+    600 0.84rem var(--font),
+    system-ui;
+  text-align: left;
+}
+.st-fold:first-child {
+  border-top: 0;
+}
+.st-fold small {
+  color: var(--t2);
+  font-weight: 500;
+}
+.st-fold::after,
+[data-page='home'] .st-tab::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin: 0 3px 0 auto;
+  border: solid var(--t2);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+  transition: transform 0.2s;
+}
+.st-fold[aria-expanded='true']::after {
+  transform: rotate(-135deg);
+}
+/* Short choices side by side. */
+.st-seg {
+  display: flex;
+  padding: 2px;
+  border-radius: var(--r-sm, 9px);
+  background: rgba(0, 0, 0, 0.3);
+  box-shadow: inset 0 0 0 1px var(--hair, rgba(255, 255, 255, 0.08));
+}
+.st-seg button {
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.72);
+  min-width: 54px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 7px;
+  font:
+    600 0.8rem var(--font),
+    system-ui;
+}
+.st-seg button.on {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+.st-undo {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 8px 8px 8px 14px;
+  border-radius: 12px;
+  background: #2b2b31;
+  box-shadow: inset 0 0 0 1px var(--hair2);
+  font-size: 0.84rem;
+}
+.st-undo span {
+  flex: 1;
+}
+.sl-text-btn.sure {
+  background: #d93636;
+  color: #fff;
+}
+.st-need .sl-sp-label {
+  color: var(--t2);
+}
+#settings button:focus-visible,
+#settings select:focus-visible,
+#settings .sl-sp-toggle input:focus-visible + .sl-sp-toggle-track {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+#sback {
+  display: none;
+  flex: none;
+}
+/* Upright phone: the sections as a list, then one section over it (settings.js data-page). */
+@media (orientation: portrait) and (max-width: 699px) {
+  [data-page='home'] .st-pane,
+  :is([data-page='section'], [data-page='search']) .st-rail,
+  [data-page='section'] :is(#sfind, #sreset, .st-title) {
+    display: none;
+  }
+  [data-page='home'] #speek {
+    display: none;
+  }
+  [data-page='section'] #sback {
+    display: flex;
   }
   .st-rail {
+    flex: 1;
     width: auto;
-    flex-direction: row;
-    overflow-x: auto;
-    overflow-y: hidden;
-    border-right: 0;
-    border-bottom: 1px solid var(--hair);
-    padding: 8px 10px;
+    border: 0;
+    padding: 2px 14px 24px;
+  }
+  .st-cat {
+    padding: 16px 6px 7px;
+    font-size: 0.76rem;
+  }
+  .st-card {
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05);
+    box-shadow: inset 0 0 0 1px var(--hair);
+    overflow: hidden;
   }
   .st-tab {
-    flex-direction: column;
-    gap: 4px;
-    padding: 8px 10px;
-    font-size: 0.64rem;
+    min-height: 58px;
+    gap: 13px;
+    padding: 8px 12px;
+    border-radius: 0;
+    border-top: 1px solid var(--hair);
+  }
+  .st-tab:first-child {
+    border-top: 0;
+  }
+  .st-tab.on {
+    background: none;
+  }
+  .st-tab::after {
+    transform: rotate(-45deg) !important;
+  }
+  .st-tab b {
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
+  .st-tab small {
+    display: block;
+    margin-top: 1px;
+    color: var(--t2);
+    font-size: 0.76rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .st-ico {
+    width: 30px;
+    height: 30px;
+  }
+  /* One section: its explanation and Reset on top, the title is in the header. */
+  [data-page='section'] .st-head {
+    float: right;
+    margin: 2px 0 0 10px;
+  }
+  .st-pane {
+    padding: 14px 14px 24px;
   }
 }
 
@@ -4003,7 +4158,7 @@ body.mini.bar #srcPill.has {
     inset 0 0 0 1px var(--hair),
     0 8px 24px rgba(0, 0, 0, 0.45);
 }
-.src-row:has(input:not(:checked)) b {
+.src-row.off b {
   opacity: 0.45;
 }
 .src-grip {

@@ -8,7 +8,8 @@ const Web = (() => {
     KEY = 'dock:spotify',
     PENDING = 'dock:spPending';
   const SCOPES =
-    'user-read-playback-state user-read-currently-playing user-modify-playback-state user-library-read user-library-modify';
+    'user-read-playback-state user-read-currently-playing user-modify-playback-state user-library-read user-library-modify ' +
+    'user-read-recently-played playlist-read-private playlist-read-collaborative';
   // busy: this page load is the return from Spotify's sign-in page (web), so the setup screen waits for the result.
   let tok = {},
     pending = null,
@@ -196,6 +197,7 @@ const Web = (() => {
       access: j.access_token,
       refresh: j.refresh_token || tok.refresh,
       exp: Date.now() + (j.expires_in - 60) * 1000,
+      scope: j.scope || tok.scope,
     };
     save(true);
     return true;
@@ -547,12 +549,37 @@ const Web = (() => {
   // Browse a playlist / album / artist / Liked Songs (Web API). Spotify limits playlist items for new developer
   // apps to playlists you own or follow.
   const NO_ANSWER = "Spotify didn't answer. Check the connection and try again.";
+  // Sign-ins from before a permission was asked for don't have it: only signing in again gets it.
+  const AGAIN =
+    'Your Spotify sign-in is from before LyricDock asked for this. Sign out and in again in Settings → Music.';
+  const why = (r, ...scopes) =>
+    r?.status === 403 || (r?.status === 401 && scopes.length)
+      ? scopes.length && !scopes.every(s => (tok.scope || '').split(' ').includes(s))
+        ? AGAIN
+        : "Spotify doesn't let this account see that."
+      : r?.status === 404
+        ? "Spotify can't find that any more."
+        : NO_ANSWER;
+  // Every page of a list, up to `max` rows (Spotify gives 50 at a time).
+  async function pages(path, max) {
+    const at = o => `${path}${path.includes('?') ? '&' : '?'}limit=50&offset=${o}`;
+    const first = await api('GET', at(0));
+    if (!first?.json?.items) return { r: first, items: [] };
+    const total = Math.min(max, first.json.total ?? 0),
+      items = [...first.json.items];
+    for (let o = 50; o < total; o += 50) {
+      const r = await api('GET', at(o));
+      if (!r?.json?.items?.length) break;
+      items.push(...r.json.items);
+    }
+    return { r: first, items, total: first.json.total };
+  }
   async function browse(uri) {
     const [, type, id] = uri.split(':');
     if (type === 'collection') {
-      const r = await api('GET', '/me/tracks?limit=50');
-      if (!r?.json?.items) return { items: [], error: NO_ANSWER };
-      const items = r.json.items.filter(x => x?.track).map(x => ({ ...trk(x.track), liked: true }));
+      const { r, items: all } = await pages('/me/tracks', 200);
+      if (!r?.json?.items) return { items: [], error: why(r, 'user-library-read') };
+      const items = all.filter(x => x?.track).map(x => ({ ...trk(x.track), liked: true }));
       return {
         head: { uri, title: 'Liked Songs', sub: `${r.json.total ?? items.length} songs`, art: 'liked' },
         ctx: uri,
@@ -561,19 +588,19 @@ const Web = (() => {
     }
     if (type === 'playlist') {
       const [m, r] = await Promise.all([
-        api('GET', `/playlists/${id}?fields=name,images,owner(display_name),tracks(total)`),
-        api('GET', `/playlists/${id}/tracks?limit=100`),
+        api('GET', `/playlists/${id}?fields=name,images,owner(display_name)`),
+        pages(`/playlists/${id}/items`, 300), // (was /tracks until Spotify's February 2026 change)
       ]);
-      if (!r?.json) return { items: [], error: 'Spotify did not return this playlist' };
+      if (!r.r?.json?.items) return { items: [], error: why(r.r, 'playlist-read-private') };
       return {
         head: {
           uri,
           title: m?.json?.name,
-          sub: [m?.json?.owner?.display_name, `${m?.json?.tracks?.total ?? ''} songs`].filter(Boolean).join(' · '),
+          sub: [m?.json?.owner?.display_name, `${r.total ?? r.items.length} songs`].filter(Boolean).join(' · '),
           art: small(m?.json?.images),
         },
         ctx: uri,
-        items: await liked((r.json.items || []).map(x => trk(x.track || x.item)).filter(x => x?.uri)),
+        items: await liked(r.items.map(x => trk(x?.item || x?.track)).filter(x => x?.uri)),
       };
     }
     if (type === 'album') {
@@ -594,17 +621,20 @@ const Web = (() => {
       };
     }
     if (type === 'artist') {
-      const [a, t, al] = await Promise.all([
-        api('GET', `/artists/${id}`),
-        api('GET', `/artists/${id}/top-tracks?market=from_token`),
-        api('GET', `/artists/${id}/albums?limit=40`),
-      ]);
-      if (!a?.json?.name) return { items: [], error: NO_ANSWER };
+      const [a, al] = await Promise.all([api('GET', `/artists/${id}`), api('GET', `/artists/${id}/albums`)]);
+      if (!a?.json?.name) return { items: [], error: why(a) };
+      // (Spotify took an artist's top tracks away in February 2026: the best matches for the name are close to them.)
+      const t = await api(
+        'GET',
+        `/search?type=track&limit=10&q=${encodeURIComponent(`artist:"${a.json.name.replace(/"/g, '')}"`)}`,
+      );
       return {
         head: { uri, title: a?.json?.name, sub: 'Artist', art: small(a?.json?.images), round: true },
         ctx: uri,
         items: await liked([
-          ...(t?.json?.tracks || []).map(x => ({ ...trk(x), section: 'Popular' })),
+          ...(t?.json?.tracks?.items || [])
+            .filter(x => x?.artists?.some(y => y.id === id))
+            .map(x => ({ ...trk(x), section: 'Popular' })),
           ...(al?.json?.items || []).map(x => ({
             ...box(x.uri, x.name, [x.album_type, (x.release_date || '').slice(0, 4)].join(' · '), small(x.images)),
             section: 'Releases',
@@ -693,7 +723,7 @@ const Web = (() => {
     }
     if (which === 'recent') {
       const r = await api('GET', '/me/player/recently-played?limit=50');
-      if (!r?.json?.items) return { items: [], error: NO_ANSWER };
+      if (!r?.json?.items) return { items: [], error: why(r, 'user-read-recently-played') };
       return {
         items: r.json.items
           .filter(x => x?.track)
@@ -707,29 +737,32 @@ const Web = (() => {
           })),
       };
     }
-    const [pl, al] = await Promise.all([api('GET', '/me/playlists?limit=50'), api('GET', '/me/albums?limit=50')]);
-    if (!pl?.json && !al?.json) return { items: [], error: NO_ANSWER };
+    const [pl, al] = await Promise.all([pages('/me/playlists', 200), pages('/me/albums', 200)]);
+    if (!pl.r?.json?.items && !al.r?.json?.items) return { items: [], error: why(pl.r) };
     return {
       items: [
         box('spotify:collection:tracks', 'Liked Songs', 'Playlist', 'liked'),
-        ...(pl?.json?.items || [])
+        ...pl.items
           .filter(Boolean)
           .map(p => box(p.uri, p.name, `Playlist · ${p.owner?.display_name || ''}`, small(p.images))),
-        ...(al?.json?.items || []).map(a =>
-          box(
-            a.album.uri,
-            a.album.name,
-            `Album · ${a.album.artists.map(x => x.name).join(', ')}`,
-            small(a.album.images),
+        ...al.items
+          .filter(a => a?.album)
+          .map(a =>
+            box(
+              a.album.uri,
+              a.album.name,
+              `Album · ${a.album.artists.map(x => x.name).join(', ')}`,
+              small(a.album.images),
+            ),
           ),
-        ),
       ],
     };
   }
 
   return {
     // Account sync (sync.js): the sign-in without the short-lived access token, and taking one from another screen.
-    syncToken: () => (tok.refresh ? { refresh: tok.refresh, cid: tok.cid, uid: tok.uid, name: tok.name } : null),
+    syncToken: () =>
+      tok.refresh ? { refresh: tok.refresh, cid: tok.cid, uid: tok.uid, name: tok.name, scope: tok.scope } : null,
     adopt: t => {
       if (t.refresh === tok.refresh) return;
       tok = { ...t, access: null, exp: 0 };

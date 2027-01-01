@@ -200,7 +200,10 @@
         'font:600 3.6vmin system-ui;padding:2vmin 5vmin;border-radius:99px;border:0;color:#000;background:#fff';
     layer.querySelector('.cal-ok').style.opacity = 0.35; // until there is an answer
     layer.querySelector('.cal-x').style.cssText += ';background:rgba(255,255,255,.18);color:#fff';
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-label', 'Calibrate by tapping along');
     document.body.append(layer);
+    const song = P.id;
     const res = layer.querySelector('.cal-res'),
       note = layer.querySelector('small'),
       ok = layer.querySelector('.cal-ok');
@@ -209,6 +212,10 @@
     const median = a => [...a].sort((x, y) => x - y)[a.length >> 1];
     layer.onpointerdown = e => {
       if (e.target.closest('button')) return;
+      if (P.id !== song) {
+        layer.remove(); // the next song: these line starts are the last one's
+        return notice('The song changed - calibrate again with this one', 4000);
+      }
       taps.push(pos()); // the player's position when it was heard: no delay taken off
       const cur = delay(),
         d = taps
@@ -217,8 +224,8 @@
           .filter(([t, s]) => Math.abs(t - cur - s) < 1000)
           .map(([t, s]) => t - s);
       if (d.length < 6) {
-        res.textContent = `${taps.length} tap${taps.length === 1 ? '' : 's'}…`;
-        note.textContent = 'keep going';
+        res.textContent = `${taps.length} tap${taps.length === 1 ? '' : 's'}`;
+        note.textContent = 'At least 8 taps give an answer';
         return;
       }
       const m = median(d),
@@ -398,7 +405,7 @@
       const onLine = S.tapSeek && e.target.closest?.('#lyrics:not(.static) .ln');
       if (Gesture.tap() && dt < 300 && !onLine && !d0.cover) {
         const now2 = performance.now();
-        if (S.doubleTapLike && S.showLiked && now2 - lastTap < 320) {
+        if (S.doubleTapLike && now2 - lastTap < 320) {
           likeTap(t.clientX, t.clientY);
           lastTap = 0;
         } else lastTap = now2;
@@ -1038,7 +1045,7 @@
     const time = x.time && !x.friend && tab === 'recent' ? `<span class="li-time">${esc(ago(x.time))}</span>` : '';
     return `<div class="li${now ? ' now' : ''}${x.box ? ' box' : ''}${!now && movable(x) ? ' movable' : ''}"${now ? '' : ` data-i="${i}"`}>
       <div class="li-swipe l">${q && x.queued ? I.x : I.heart}</div><div class="li-swipe r">${q && x.queued ? I.top : I.add}</div>
-      <div class="li-main"><div class="li-art${artBg(x.art)}${x.round || x.friend ? ' round' : ''}${x.device ? ' dev' : ''}"${artStyle(x.art)}>${x.device ? I[x.dtype] || I.Speaker : x.live ? '<b></b>' : ''}</div>
+      <div class="li-main"${now ? '' : ' role="button" tabindex="0"'}><div class="li-art${artBg(x.art)}${x.round || x.friend ? ' round' : ''}${x.device ? ' dev' : ''}"${artStyle(x.art)}>${x.device ? I[x.dtype] || I.Speaker : x.live ? '<b></b>' : ''}</div>
       <div class="li-txt"><div class="li-t">${esc(x.title)}</div><div class="li-s">${esc(x.sub || '')}</div>${x.ctxName ? `<div class="li-c">${esc(x.ctxName)}</div>` : ''}</div>
       <div class="li-r">${time}${right}</div></div></div>`;
   }
@@ -1105,6 +1112,13 @@
       window.notice?.(`Playing ${x.title}`);
       document.body.classList.remove('lists-open');
     };
+    main.onkeydown = e => {
+      if (e.key !== 'Enter' || e.target !== main) return;
+      sx = sy = dx = 0;
+      drag = false;
+      id = -1;
+      end({ pointerId: -1, clientX: 0, clientY: 0 });
+    };
     main.addEventListener('pointerup', end);
     main.addEventListener('pointercancel', e => {
       if (e.pointerId === id) {
@@ -1114,6 +1128,7 @@
       }
     });
   }
+  const adding = new Map();
   function doAct(a, x, el) {
     const cmd = { add: 'queueAdd', remove: 'queueRemove', top: 'queueTop', like: x.liked ? 'unlike' : 'like' }[a];
     if (a === 'like') {
@@ -1122,9 +1137,10 @@
       heartPop(el);
     }
     if (a === 'remove') el.classList.add('gone');
+    if (cmd === 'queueAdd') adding.set(x.uri, x.title); // said once Spotify has taken it (acted)
     window.notice?.(
       {
-        queueAdd: `Added ${x.title} to the queue`,
+        queueAdd: `Adding ${x.title}…`,
         queueRemove: `Removed ${x.title}`,
         queueTop: `${x.title} plays next`,
         like: `Liked ${x.title}`,
@@ -1141,6 +1157,10 @@
     );
   }
   function acted(m) {
+    if (m.cmd === 'queueAdd') {
+      if (m.ok !== false && adding.has(m.uri)) window.notice?.(`Added ${adding.get(m.uri)} to the queue`);
+      adding.delete(m.uri);
+    }
     if (m.ok === false)
       window.notice?.(
         m.cmd === 'device'
@@ -1590,7 +1610,7 @@
           );
         }
         Settings.set('orientation', o);
-        window.notice?.('Rotation locked - Settings → Orientation → Auto-rotate to undo', 2600);
+        window.notice?.('Rotation locked - Settings → Screen → Orientation to undo', 2600);
       },
     },
   };
@@ -1627,14 +1647,14 @@
     lyrics: ['roman', 'rotate', 'full', 'layout', 'tune'],
     cinema: ['roman', 'rotate', 'full', 'layout', 'tune'],
     nowbar: ['roman', 'rotate', 'full', 'layout', 'tune'],
-    clocksplit: ['swap', 'theme', 'secs', 'rotate', 'full', 'layout', 'tune'],
+    clocksplit: ['swap', 'theme', 'rotate', 'full', 'layout', 'tune'],
     clock: ['theme', 'secs', 'h24', 'rotate', 'full', 'layout', 'tune'],
   };
   // Keys are Settings schema keys; a row only shows while its own "when" holds.
-  // The few that matter while looking at the screen; the rest live in Settings (Lyrics, Animations, Advanced).
+  // The few that matter while looking at the screen; the rest live in Settings.
   const LYR = ['size', 'roman', 'align', 'offset'];
   const STATUS = ['timeStyle', 'battery'];
-  const CLK = ['clockTheme', 'clockSeconds', 'clock24', 'clockLayout', 'clockSound']; // (the rest: Settings -> Clock / Advanced)
+  const CLK = ['clockTheme', 'clockSeconds', 'clock24', 'clockLayout', 'clockSound']; // (the rest: Settings -> Clock)
   // Every layout starts with where the music comes from: Spotify here or on the computer, another app, the music
   // around you (Listen) - one tap from the screen, not deep in Settings.
   const QUICK = Object.fromEntries(
@@ -1644,7 +1664,7 @@
       lyrics: [...LYR, ...STATUS],
       cinema: [...LYR, ...STATUS],
       nowbar: ['spin', ...LYR, ...STATUS],
-      clocksplit: ['artSide', ...CLK],
+      clocksplit: ['artSide', 'clockTheme', 'clock24', 'clockSound'], // (hours and minutes only)
       clock: [...CLK, ...STATUS],
     }).map(([k, v]) => [k, ['source', ...v]]),
   );
@@ -1881,11 +1901,15 @@
         sy = SYNC[kind];
       if (!sy) continue;
       const r = document.createElement('div');
-      r.className = 'src-row';
+      r.className = `src-row${raw[0] === '-' ? ' off' : ''}`;
       r.dataset.k = k;
       r.innerHTML = `<span class="src-grip" role="button" aria-label="Drag to reorder">${GRIP}</span><label class="sl-sp-toggle"><input type="checkbox"${raw[0] === '-' ? '' : ' checked'}><span class="sl-sp-toggle-track"></span></label><b></b><i class="src-sync s-${sy[1]}">${sy[0]}</i>`;
       r.querySelector('b').textContent = src;
-      r.querySelector('input').onchange = save;
+      r.querySelector('input').onchange = e => {
+        r.classList.toggle('off', !e.target.checked);
+        save();
+      };
+      r.querySelector('input').setAttribute('aria-label', src);
       rows.append(r);
     }
     rows.addEventListener('pointerdown', e => {
@@ -2889,15 +2913,18 @@
     b < 2 ** 20 ? `${Math.round(b / 1024)} KB` : `${(b / 2 ** 20).toFixed(b < 10 * 2 ** 20 ? 1 : 0)} MB`;
   const st = { at: 0 };
   async function measure() {
-    st.at = Date.now();
+    if (st.busy) return;
+    st.busy = true;
     const vids = Object.values(vcIdx()).filter(x => x[0] > 0);
     st.videos = `${vids.length} saved · ${fmtMB(vids.reduce((n, x) => n + x[0], 0))}`;
     try {
       const c = await caches.open('dock-lyrics'),
         keys = await c.keys();
+      // A song is a few KB: the size of 20 stands for all of them (reading 500 took slow phones longer than a refresh).
+      const some = keys.slice(-20);
       let bytes = 0;
-      for (const k of keys) bytes += (await (await c.match(k)).blob()).size;
-      st.lyrics = `${keys.length} songs · ${fmtMB(bytes)}`;
+      for (const k of some) bytes += (await (await c.match(k)).blob()).size;
+      st.lyrics = `${keys.length} song${keys.length === 1 ? '' : 's'} · ${fmtMB(some.length ? (bytes / some.length) * keys.length : 0)}`;
     } catch (e) {
       st.lyrics = 'unavailable';
     }
@@ -2912,11 +2939,13 @@
     } catch (e) {
       st.total = '';
     }
+    st.at = Date.now();
+    st.busy = false;
     window.settingsRender?.();
   }
   window.dockStorage = {
     text: k => {
-      if (Date.now() - st.at > 4000) measure();
+      if (Date.now() - st.at > 10000) measure();
       return st[k] ?? 'Counting…';
     },
     async clear(k) {
@@ -2929,7 +2958,12 @@
         try {
           Dock.clearWebCache();
         } catch (e) {}
-      window.notice?.(k === 'all' ? 'Everything cleared' : 'Cleared');
+      if (k === 'all') {
+        for (const x of Object.keys(localStorage))
+          if (/^dock:(lists|ytIds|searches|search)/.test(x)) localStorage.removeItem(x);
+        window.forgetLists?.();
+      }
+      window.notice?.(k === 'all' ? 'Saved covers, lyrics, images and lists cleared' : 'Cleared');
       setTimeout(measure, 600);
     },
   };
@@ -3010,7 +3044,7 @@
         : 'Waiting for Spotify on your computer.';
     card.innerHTML = `<div class="cc-top"><i class="cc-dot${linked ? ' on' : P.source === 'web' ? ' mid' : ''}"></i><div><b>${esc(state)}</b><small>${esc(how)}</small></div></div>
       <div class="cc-grid">
-        <div><small>Find it from Spotify</small><b>LyricDock button → Devices → Find devices</b><span>${vis.network ? '✓ Visible on this network' : '… checking the network'}${vis.account ? ' · ✓ your Spotify account' : ' · sign in (Playback source) to be found anywhere'}</span></div>
+        <div><small>Find it from Spotify</small><b>LyricDock button → Devices → Find devices</b><span>${vis.network ? '✓ Visible on this network' : '… checking the network'}${vis.account ? ' · ✓ your Spotify account' : ' · sign in (Settings → Music) to be found anywhere'}</span></div>
         <div><small>Or type this pairing code</small><div class="cc-coderow"><b class="cc-code">${esc(Rtc.code)}</b><button class="cc-copy" type="button">Copy</button></div><span>Spotify → LyricDock → Devices → Pairing code</span></div>
       </div>`;
     card.querySelector('.cc-copy').onclick = e => {
@@ -3025,23 +3059,25 @@
   };
   // Clipboard from a file:// page: the async API may be refused, so fall back to a selected textarea + copy.
   function copyText(t, what = 'Pairing code') {
+    const said = ok => window.notice?.(ok ? `${what} copied` : `Couldn't copy - write it down: ${t}`, ok ? 1500 : 6000);
     const fallback = () => {
       const a = Object.assign(document.createElement('textarea'), { value: t });
       a.style.position = 'fixed';
       a.style.opacity = '0';
       document.body.append(a);
       a.select();
+      let ok = false;
       try {
-        document.execCommand('copy');
+        ok = document.execCommand('copy');
       } catch (x) {}
       a.remove();
+      said(ok);
     };
     try {
-      navigator.clipboard.writeText(t).catch(fallback);
+      navigator.clipboard.writeText(t).then(() => said(true), fallback);
     } catch (x) {
       fallback();
     }
-    window.notice?.(`${what} copied`, 1500);
   }
 
   // Setup screen: shown while nothing feeds this screen and it isn't set up yet - never connected to Spotify on a
@@ -3051,7 +3087,7 @@
   const setup = (() => {
     let el = null,
       view = 'home',
-      skipped = false,
+      skipped = !!localStorage.getItem('dock:setupSkipped'),
       forced = false,
       wasIn = false,
       pcAt = 0,
@@ -3191,6 +3227,9 @@
         if (!a) return;
         if (a === 'skip') {
           skipped = true;
+          try {
+            localStorage.setItem('dock:setupSkipped', '1');
+          } catch (x) {}
           close();
         } else if (a === 'copy') {
           copyText(Rtc.code);
@@ -3338,7 +3377,7 @@
     const cal = document.querySelector('.cal-x');
     if (cal) return (cal.click(), true);
     if (setup.back()) return true;
-    if (b.contains('settings-open')) return (Settings.close(), true);
+    if (b.contains('settings-open')) return (Settings.back() || Settings.close(), true);
     if (quickOpen()) return (closeQuick(), true);
     if (b.contains('lists-open')) {
       if (stack.length > 1) $('listBack').onclick();
@@ -3502,7 +3541,9 @@
   try {
     const v = Dock.version(),
       seen = localStorage.getItem('dock:seenVersion');
-    if (v && seen && seen !== v) setTimeout(changelog, 5000);
+    // After an update: one line, and the notes are in Settings (they used to cover the lyrics by themselves).
+    if (v && seen && seen !== v)
+      setTimeout(() => window.notice?.(`Updated to v${v} - what's new is in Settings → Updates`, 6000), 5000);
     if (v) localStorage.setItem('dock:seenVersion', v);
   } catch (e) {}
 
