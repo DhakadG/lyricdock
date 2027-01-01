@@ -44,6 +44,7 @@ final class NowPlaying implements Runnable {
             glow; // glow: the blurred, saturated cover behind the widget (the app's dynamic
                   // background)
     private static boolean busy;
+    private static long artRetryAt; // the cover couldn't be had: try again from then on, 0 = it is there
     private final Context ctx;
 
     private NowPlaying(Context ctx) {
@@ -70,6 +71,17 @@ final class NowPlaying implements Runnable {
                         .current; // running: send the live state now instead of within the minute
         if (a != null)
             a.runOnUiThread(new UiOp(a, UiOp.JS, 0, "window.dockWidgets && dockWidgets()"));
+    }
+
+    // Does what the widgets show play on this phone, in the player s comes from?
+    static boolean onPhone(Context ctx, CarSong s) {
+        if (s == null) return false;
+        try {
+            JSONObject o = new JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}"));
+            return "phone".equals(o.optString("src")) || s.id.equals(o.optString("id"));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     static boolean placed(Context ctx) {
@@ -114,10 +126,12 @@ final class NowPlaying implements Runnable {
         JSONObject s = new JSONObject(json);
         AppWidgetManager m = AppWidgetManager.getInstance(ctx);
         String id = s.optString("id");
-        boolean full = !id.equals(drawnId);
+        long now = android.os.SystemClock.elapsedRealtime();
+        // No cover yet (offline for a moment): asked for again now and then, not with every line.
+        boolean full = !id.equals(drawnId) || (artRetryAt > 0 && now >= artRetryAt);
         if (full) {
-            // No cover yet (offline for a moment): the next change draws in full again.
-            drawnId = cover(s.optString("art")) ? id : "";
+            drawnId = id;
+            artRetryAt = cover(s.optString("art")) ? 0 : android.os.SystemClock.elapsedRealtime() + 30000;
         }
         for (int w : ids(ctx, m, NowWidget.class)) {
             RemoteViews v = nowViews(s, m.getAppWidgetOptions(w), full);

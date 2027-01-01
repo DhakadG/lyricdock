@@ -52,6 +52,7 @@ test('lyrics found by words alone must be this song by name', () => {
   assert.ok(!same({ title: 'Stay With Me', artist: 'Sam Smith' }, { title: 'Dance With Me', artist: 'Sam Smith' }));
   // "the" in common is no artist in common
   assert.ok(!same({ title: 'Hello', artist: 'The Beatles' }, { title: 'Hello', artist: 'The Doors' }));
+  assert.ok(same({ title: 'This Is the Day', artist: 'The The' }, { title: 'This Is the Day', artist: 'The The' }));
 });
 
 test('accents, brackets and other scripts do not hide a match', () => {

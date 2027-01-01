@@ -165,7 +165,10 @@ public class CarService extends MediaBrowserService implements Runnable {
         // next Play would go to it.
         CarSong w = web, was = song;
         boolean account = w != null && (w.playing || (was != null && was.web));
-        CarSong s = phone != null && (!account || w.id.equals(phone.id)) ? phone : w;
+        // The same song on both is this phone's own, unless the account still has it playing well after it was paused here:
+        // then it plays on another device.
+        boolean here = phone != null && w != null && w.id.equals(phone.id) && w.at - phone.at < 5000;
+        CarSong s = phone != null && (!account || here) ? phone : w;
         if ((phone == null || !phone.playing) && !pollBusy && now >= pollAt && SpotifyApi.signedIn(this)) {
             pollBusy = true;
             net.post(new CarOp(this, CarOp.POLL, null, 0));
@@ -464,12 +467,13 @@ public class CarService extends MediaBrowserService implements Runnable {
         List<MediaSession.QueueItem> own = PlayerWatch.queue();
         CarSong s = song;
         boolean account = s != null && !s.spotifyId().isEmpty() && SpotifyApi.signedIn(this);
-        if (own != null && s != null && !s.web && !(own.isEmpty() && account))
+        boolean jump = PlayerWatch.canJump(); // else its rows only tell: the account's can be tapped
+        if (own != null && s != null && !s.web && !((own.isEmpty() || !jump) && account))
             for (MediaSession.QueueItem q : own) {
                 MediaDescription d = q.getDescription();
                 l.add(
                         new MediaDescription.Builder()
-                                .setMediaId("q:" + q.getQueueId())
+                                .setMediaId(jump ? "q:" + q.getQueueId() : "note")
                                 .setTitle(d.getTitle())
                                 .setSubtitle(d.getSubtitle())
                                 .setIconUri(d.getIconUri())

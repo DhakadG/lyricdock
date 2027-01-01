@@ -62,7 +62,7 @@ const Match = (() => {
     alike(norm(want.title), norm(c.title), (a, b) => a === b || a.startsWith(b + ' ') || b.startsWith(a + ' ')) &&
     alike(artists(want.artist).join(' '), artists(c.artist).join(' '), (a, b) => {
       const B = new Set(b.split(' '));
-      return a.split(' ').some(w => B.has(w) && !/^(the|and|of|a|de|la|dj|mc)$/.test(w));
+      return a === b || a.split(' ').some(w => B.has(w) && !/^(the|and|of|a|de|la|dj|mc)$/.test(w));
     });
   // null = nobody answered (offline, refused), [] = no such song.
   async function candidates(q) {

@@ -60,6 +60,8 @@ final class SpotifyApi {
         return t.toString();
     }
 
+    // Holds the lock while Spotify answers, on purpose: a page that took the sign-in meanwhile would spend the same refresh
+    // token a second time, and Spotify signs the account out for that.
     private static synchronized String access(Context c) throws Exception {
         JSONObject t = token(c);
         String refresh = t.optString("refresh"), cid = t.optString("cid");

@@ -27,7 +27,8 @@ const Sync = (() => {
 
   // Changes the account hasn't got yet (made offline, or the last push failed), by name: kept across restarts, sent as soon
   // as it can be reached, and never undone by an older copy from there.
-  let dirty = new Set();
+  let dirty = new Set(),
+    sending = []; // on their way now: as protected as the ones still waiting
   try {
     dirty = new Set(JSON.parse(localStorage.getItem(DIRTY) || '[]'));
   } catch (e) {}
@@ -76,6 +77,8 @@ const Sync = (() => {
           allowed.has(k) &&
           !dirty.has(k) &&
           !dirty.has('*') &&
+          !sending.includes(k) &&
+          !sending.includes('*') &&
           k in Settings.defaults &&
           typeof s[k] === typeof Settings.defaults[k] &&
           Settings.S[k] !== s[k]
@@ -103,12 +106,14 @@ const Sync = (() => {
     clearTimeout(pushT);
     pushT = setTimeout(async () => {
       if (!pulled || scope() === 'off') return;
-      const v = Math.max(Date.now(), seen() + 1),
-        sent = [...dirty];
+      if (sending.length) return push(); // one at a time
+      const v = Math.max(Date.now(), seen() + 1);
+      sending = [...dirty];
       dirty.clear(); // (a change made while this is on its way counts as new)
-      const r = await call('PUT', { v, data: pack() });
-      if (r?.v) setSeen(r.v);
-      else sent.forEach(k => dirty.add(k)); // pull() sends them, once the account answers
+      const r = await call('PUT', { v, data: pack() }).catch(() => null);
+      if (r?.v) setSeen(Math.max(seen(), r.v));
+      else sending.forEach(k => dirty.add(k)); // pull() sends them, once the account answers
+      sending = [];
       setDirty();
     }, 2000);
   }

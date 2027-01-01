@@ -822,6 +822,8 @@
   function load() {
     const v = view(),
       root = stack[0].which;
+    viewData = null; // the last view's rows are no answer for this one
+    items = [];
     document.querySelectorAll('#listTabs button').forEach(b => {
       const on = b.dataset.tab === root;
       b.classList.toggle('on', on);
@@ -3377,13 +3379,16 @@
   let mediaSent = '',
     mediaBase = 0,
     lyrSent = null,
+    lyrFor = '',
     lyrKey = '';
   function nativePlayer() {
     if (P.id && P.lyrics && (P.lyrics !== lyrSent || lyrKey !== `${P.id}|${S.roman}|${S.hideExplicit}`)) {
       lyrSent = P.lyrics;
       lyrKey = `${P.id}|${S.roman}|${S.hideExplicit}`;
       const l = Lyrics.plain();
-      if (l.length) call('songLyrics', P.id, JSON.stringify(l));
+      // None any more (their source was switched off): the ones handed over before go too.
+      if (l.length || lyrFor === P.id) call('songLyrics', P.id, JSON.stringify(l));
+      lyrFor = l.length ? P.id : '';
     }
     const on = S.mediaNotif && !!P.id,
       p = pos(),

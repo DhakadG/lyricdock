@@ -91,6 +91,13 @@ final class CarLyrics implements Runnable {
                 if (!s.isEmpty()) l.add(new CarLine(o.optLong("t"), o.optLong("e"), s));
             }
             if (!l.isEmpty()) keep(id, l, true);
+            else { // the page shows none any more
+                synchronized (found) {
+                    found.remove(id);
+                }
+                CarService.poke(true);
+                MediaNotif.again(id);
+            }
         } catch (Exception ignored) {
         }
     }
@@ -159,7 +166,7 @@ final class CarLyrics implements Runnable {
                 && !a.equals(b) && !a.startsWith(b + " ") && !b.startsWith(a + " ")) return false;
         a = words(artist);
         b = words(o.optString("artistName"));
-        if (a.isEmpty() || b.isEmpty() || latin(a) != latin(b)) return true;
+        if (a.isEmpty() || b.isEmpty() || a.equals(b) || latin(a) != latin(b)) return true;
         for (String w : a.split(" "))
             if (!w.matches("the|and|of|a|de|la|dj|mc|feat|ft|with|x") && (" " + b + " ").contains(" " + w + " "))
                 return true;

@@ -149,26 +149,45 @@ public class PlayerWatch extends NotificationListenerService
         return sp.find() ? sp.group(1) : "ph" + Integer.toHexString((pkg + '\n' + title + '\n' + artist).hashCode());
     }
 
-    // The songs after the playing one, when the player shares its queue and lets others jump in it (empty: it
-    // is the last one); else null.
-    static List<MediaSession.QueueItem> queue() {
+    private static MediaController player() {
         PlayerWatch w = on;
-        MediaController m = w == null ? null : w.cur;
+        return w == null ? null : w.cur;
+    }
+
+    // The songs after the playing one, when the player shares its queue (empty: it is the last one); else null.
+    static List<MediaSession.QueueItem> queue() {
+        return queue(player());
+    }
+
+    // May others jump to a song in it?
+    static boolean canJump() {
+        return canJump(player());
+    }
+
+    private static boolean canJump(MediaController m) {
+        PlaybackState st = m == null ? null : m.getPlaybackState();
+        return st != null && (st.getActions() & PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM) != 0;
+    }
+
+    private static List<MediaSession.QueueItem> queue(MediaController m) {
         PlaybackState st = m == null ? null : m.getPlaybackState();
         List<MediaSession.QueueItem> q = m == null ? null : m.getQueue();
-        if (q == null || st == null || (st.getActions() & PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM) == 0) return null;
+        if (q == null || st == null) return null;
         for (int i = 0; i < q.size(); i++)
             if (q.get(i).getQueueId() == st.getActiveQueueItemId())
                 return q.subList(i + 1, q.size());
         return null; // which one plays isn't known: no order to trust
     }
 
-    // The same for the page (phone.js): {now: {title, uri}, items: [{uri, title, sub, art, qid}]}, "" = none.
+    // The same for the page (phone.js): {now: {title, uri}, items: [{uri, title, sub, art, qid}]}, "" = none. No qid: it
+    // can't be jumped to, the page presses Next. Asked on the page's thread: one player for all of it, whatever changes.
     static String queueJson() {
         try {
-            List<MediaSession.QueueItem> q = queue();
-            CarSong s = q == null ? null : song();
+            MediaController m = player();
+            List<MediaSession.QueueItem> q = queue(m);
+            CarSong s = q == null ? null : song(m);
             if (s == null) return "";
+            boolean jump = canJump(m);
             org.json.JSONArray a = new org.json.JSONArray();
             for (int i = 0; i < q.size() && i < 12; i++) {
                 android.media.MediaDescription d = q.get(i).getDescription();
@@ -176,11 +195,11 @@ public class PlayerWatch extends NotificationListenerService
                 String art = d.getIconUri() == null ? "" : d.getIconUri().toString();
                 a.put(
                         new JSONObject()
-                                .put("uri", "x:track:" + idOf(on.cur.getPackageName(), t, by, d.getMediaId()))
+                                .put("uri", "x:track:" + idOf(m.getPackageName(), t, by, d.getMediaId()))
                                 .put("title", t)
                                 .put("sub", by)
                                 .put("art", art.startsWith("https://") ? art : "")
-                                .put("qid", String.valueOf(q.get(i).getQueueId())));
+                                .put("qid", jump ? String.valueOf(q.get(i).getQueueId()) : null)); // (null: left out)
             }
             return new JSONObject()
                     .put("now", new JSONObject().put("uri", "x:track:" + s.id).put("title", s.title))
@@ -193,8 +212,10 @@ public class PlayerWatch extends NotificationListenerService
 
     // What plays on this phone, for the car (CarService); null = nothing known.
     static CarSong song() {
-        PlayerWatch w = on;
-        MediaController c = w == null ? null : w.cur;
+        return song(player());
+    }
+
+    private static CarSong song(MediaController c) {
         MediaMetadata md = c == null ? null : c.getMetadata();
         PlaybackState st = c == null ? null : c.getPlaybackState();
         if (md == null || st == null) return null;

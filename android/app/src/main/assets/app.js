@@ -1144,7 +1144,7 @@ const cmd = (c, dir) => {
 // ---- cover swipe (swipe.js): the songs on either side, and committing a swipe of 1-3 songs.
 // Next: the preloaded song, then the queue (fetched on every song change). Previous: what this phone showed before.
 P.upq = [];
-const idOf = x => x?.id || (x?.uri || '').split(':')[2] || null;
+const idOf = x => x?.id || (/^spotify:local:/.test(x?.uri || '') ? x.uri : (x?.uri || '').split(':')[2]) || null; // (files of your own: spotify.js idOf)
 window.neighbours = () => {
   // A skip still on its way to the screen (Next pressed twice quickly): count from where it is going, or the second press
   // aimed at the same song as the first and the screen changed twice, the second time when Spotify named the real one.
@@ -1181,6 +1181,7 @@ const askQueue = () => {
   const own = P.source === 'phone' ? Phone.queue() : null; // the player's own list, where it shares one
   const account =
     P.source === 'web' || (P.source === 'phone' && /^[A-Za-z0-9]{22}$/.test(P.id || '') && Web.loggedIn());
+  // (Empty: players share only part of it. The account knows better, and onQueue takes its word for this very song only.)
   if (own && (own.items.length || !account)) return onQueue(own);
   if (account)
     Web.list('queue')
@@ -1193,7 +1194,7 @@ window.refreshNeighbours = (wait = 900) => {
   qFetchT = setTimeout(askQueue, wait);
 };
 window.onQueue = r => {
-  if (!r || !Array.isArray(r.items)) return;
+  if (!r || r.error || !Array.isArray(r.items)) return; // (no answer says nothing about what comes next)
   // A queue read while Spotify was still changing songs is the old song's: ask again instead of believing it.
   const sk = P.skip && performance.now() < P.skip.until ? P.skip : null,
     on = sk?.target || P.id;
@@ -1209,7 +1210,14 @@ window.onQueue = r => {
   const nb = window.neighbours().next;
   // Something was queued or reordered since the preload: that is the next song now.
   if (!sk && nb[0] && nb[0].id !== P.next?.id)
-    onPreload({ type: 'preload', ...nb[0], album: '', ahead: 1, after: `spotify:track:${on}`, lyrics: null });
+    onPreload({
+      type: 'preload',
+      ...nb[0],
+      album: '',
+      ahead: 1,
+      after: /^spotify:/.test(on) ? on : `spotify:track:${on}`,
+      lyrics: null,
+    });
   for (const x of nb) art(x.art); // decode now, so a swipe never waits for a cover
 };
 // Songs added, removed or shuffled in Spotify while this one plays: look again now and then, and on coming back.

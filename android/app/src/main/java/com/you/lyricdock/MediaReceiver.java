@@ -15,9 +15,10 @@ public class MediaReceiver extends BroadcastReceiver {
             a.mediaCmd(intent.getStringExtra("cmd"));
             return;
         }
-        // Without the page: straight to the player on this phone, if there is one (music from other apps).
+        // Without the page: straight to the player on this phone, if the widget shows its music (not the computer's or
+        // another device's).
         String cmd = intent.getStringExtra("cmd");
-        if (cmd != null && PlayerWatch.song() != null) {
+        if (cmd != null && NowPlaying.onPhone(ctx, PlayerWatch.song())) {
             PlayerWatch.cmd(cmd, 0);
             return;
         }

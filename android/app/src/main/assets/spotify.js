@@ -376,8 +376,10 @@ const Web = (() => {
     // Lyrics (the Spicy API if a key is set, else LRCLIB) and the next song, side by side: a slow lyrics site must not
     // hold up the preload. The next song's lyrics are fetched now too, so a skip shows them at once.
     const lyrics = async s => (Api.enabled() ? await Api.get(s.id) : null) ?? (await Lrclib.get(s));
-    const [l, q] = await Promise.all([lyrics(t), queueFor(t)]);
-    if (l && cur === t) out({ type: 'track', ...t, lyrics: l });
+    lyrics(t)
+      .then(l => l && cur === t && out({ type: 'track', ...t, lyrics: l }))
+      .catch(() => {});
+    const q = await queueFor(t);
     const n = q?.queue?.find(x => x?.type === 'track');
     if (!n || cur !== t) return;
     const ni = info(n);
