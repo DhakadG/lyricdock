@@ -7,7 +7,7 @@ final class CarSong {
     String id = "", title = "", artist = "", album = "", artUrl = "";
     Bitmap art;
     long dur, pos, at; // pos: ms into the song at elapsedRealtime `at`
-    float speed = 1f;
+    float speed = 1f; // 0: loading, the clock stands
     boolean playing, web; // web: from the Spotify account (SpotifyApi), not a player on this phone
 
     // The Spotify track, when the player names one ("" otherwise).

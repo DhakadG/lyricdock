@@ -138,10 +138,11 @@ public class PlayerWatch extends NotificationListenerService
         w.h.post(w);
     }
 
-    static void cmd(String c, long arg) {
+    // false: there is no player here to tell.
+    static boolean cmd(String c, long arg) {
         PlayerWatch w = on;
         MediaController m = w == null ? null : w.cur;
-        if (m == null) return;
+        if (m == null) return false;
         MediaController.TransportControls t = m.getTransportControls();
         if ("toggle".equals(c)) {
             if (playing(m)) t.pause();
@@ -152,6 +153,7 @@ public class PlayerWatch extends NotificationListenerService
         else if ("prev".equals(c)) t.skipToPrevious();
         else if ("seek".equals(c)) t.seekTo(Math.max(0, arg));
         else if ("skipTo".equals(c)) t.skipToQueueItem(arg);
+        return true;
     }
 
     static void search(String q) {
@@ -247,10 +249,14 @@ public class PlayerWatch extends NotificationListenerService
         s.dur = Math.max(0, md.getLong(MediaMetadata.METADATA_KEY_DURATION));
         s.art = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
         if (s.art == null) s.art = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
-        s.playing = st.getState() == PlaybackState.STATE_PLAYING;
+        int is = st.getState();
+        // Between two songs a player loads or skips for a moment: that is not a pause.
+        boolean loads = is == PlaybackState.STATE_BUFFERING || is == PlaybackState.STATE_CONNECTING
+                || is == PlaybackState.STATE_SKIPPING_TO_NEXT || is == PlaybackState.STATE_SKIPPING_TO_PREVIOUS;
+        s.playing = loads || is == PlaybackState.STATE_PLAYING;
         s.pos = Math.max(0, st.getPosition());
         s.at = st.getLastPositionUpdateTime() > 0 ? st.getLastPositionUpdateTime() : SystemClock.elapsedRealtime();
-        s.speed = st.getPlaybackSpeed() > 0 ? st.getPlaybackSpeed() : 1f;
+        s.speed = loads ? 0f : st.getPlaybackSpeed() > 0 ? st.getPlaybackSpeed() : 1f;
         return s;
     }
 

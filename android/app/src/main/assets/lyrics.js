@@ -84,7 +84,7 @@ const Lyrics = (() => {
         ? s || r || ''
         : m === 'deva' || m === 'guru'
           ? Roman.toScript(s || r || '', m)
-          : (r ?? (Roman.isIndic(s) ? Roman.translit(s, cap) : s)),
+          : Roman.translit(r || s, cap), // (a provider's own can leave words in their script)
     );
 
   // Spicy's letter mode: any syllable held at least Settings -> Long note length glows and lifts letter by letter,
@@ -774,12 +774,18 @@ const Lyrics = (() => {
     return on ? Math.min(1, 0.45 + starts / 12) : 0.12;
   }
 
+  // A line's words; the background singers' after a space (they are a block of their own on screen).
+  const words = el =>
+    Array.from(el.querySelector('.bgv') ? el.children : [el], x => x.textContent)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   // Widgets / lock screen: the line being sung at p (ms) and its neighbours, as plain text. Instrumental gaps -> ''.
   function lineAt(p) {
     if (!synced || !lines.length) return null;
     let i = -1;
     for (let k = 0; k < lines.length && lines[k].t <= p; k++) i = k;
-    const text = x => (x && !x.dots ? x.el.textContent.replace(/\s+/g, ' ').trim().slice(0, 120) : '');
+    const text = x => (x && !x.dots ? words(x.el).slice(0, 120) : '');
     const on = i >= 0 && p < lines[i].e + 1500; // a little after the line ends, then the gap shows as empty
     return {
       i,
@@ -792,16 +798,23 @@ const Lyrics = (() => {
   }
 
   // The synced lines as plain text, for the media notification and the car (features.js).
+  // w: when each word starts, if known (the car shows a long line in parts).
+  const starts = (x, s) => {
+    const w = (x.syl || []).filter(y => !y.k && !y.el.classList.contains('pn')).map(y => Math.round(y.t));
+    return w.length > 1 && w.length === s.split(' ').length ? w : undefined;
+  };
   const plain = () =>
     synced
       ? lines
           .filter(x => !x.dots)
           .map(x => ({
+            x,
             t: Math.round(x.t),
             e: Math.round(x.e),
-            s: x.el.textContent.replace(/\s+/g, ' ').trim().slice(0, 160),
+            s: words(x.el).slice(0, 160),
           }))
           .filter(x => x.s)
+          .map(({ x, ...o }) => ({ ...o, w: starts(x, o.s) }))
       : [];
 
   return {

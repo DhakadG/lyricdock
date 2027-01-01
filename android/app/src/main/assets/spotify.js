@@ -42,8 +42,10 @@ const Web = (() => {
   // own: this page just got it from Spotify; otherwise a newer one from the car stays (SpotifyApi.keep).
   const share = own => {
     const { refresh, cid, access, exp, uid } = tok;
+    // acct: with the LyricDock sign-in the car can fetch a Spotify sign-in another screen has renewed meanwhile (sync.js rescue)
+    const acct = (Settings.S.syncScope !== 'off' && Account.headers().Authorization?.replace('Bearer ', '')) || '';
     try {
-      window.Dock?.spotifyKeep?.(JSON.stringify(refresh ? { refresh, cid, access, exp, uid, own: !!own } : {}));
+      window.Dock?.spotifyKeep?.(JSON.stringify(refresh ? { refresh, cid, access, exp, uid, acct, own: !!own } : {}));
     } catch (e) {}
   };
   const store = own => {
@@ -765,6 +767,7 @@ const Web = (() => {
   }
 
   return {
+    share, // the LyricDock sign-in changed (account.js, sync.js)
     // Account sync (sync.js): the sign-in without the short-lived access token, and taking one from another screen.
     syncToken: () =>
       tok.refresh ? { refresh: tok.refresh, cid: tok.cid, uid: tok.uid, name: tok.name, scope: tok.scope } : null,

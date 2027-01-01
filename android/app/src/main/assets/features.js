@@ -3432,14 +3432,17 @@
     mediaBase = 0,
     lyrSent = null,
     lyrFor = '',
-    lyrKey = '';
+    lyrKey = '',
+    romanSent = '';
   function nativePlayer() {
+    if (S.roman !== romanSent) call('carRoman', (romanSent = S.roman)); // the car reads lyrics without this page too
     if (P.id && P.lyrics && (P.lyrics !== lyrSent || lyrKey !== `${P.id}|${S.roman}|${S.hideExplicit}`)) {
       lyrSent = P.lyrics;
       lyrKey = `${P.id}|${S.roman}|${S.hideExplicit}`;
       const l = Lyrics.plain();
       // None any more (their source was switched off): the ones handed over before go too.
-      if (l.length || lyrFor === P.id) call('songLyrics', P.id, JSON.stringify(l));
+      if (l.length || lyrFor === P.id)
+        call('songLyrics', P.id, $('title').textContent, $('artist').textContent, JSON.stringify(l));
       lyrFor = l.length ? P.id : '';
     }
     const on = S.mediaNotif && !!P.id,

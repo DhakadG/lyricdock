@@ -27,6 +27,7 @@ const Account = (() => {
   const save = a => {
     acc = a;
     store(KEY, a && JSON.stringify(a));
+    window.Web?.share();
   };
   // The miniplayer (web/public/mini.js) opens only from a signed-in screen: it uses that screen's token and never asks.
   if (window.LYRICDOCK_MINI)

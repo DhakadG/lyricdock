@@ -185,6 +185,7 @@ const Sync = (() => {
     // the miniplayer is this same screen
     Settings.onChange(k => {
       if (k === 'syncScope') {
+        window.Web?.share();
         if (Settings.S.syncScope !== 'off') pull().then(push);
       } else changed(k);
     });

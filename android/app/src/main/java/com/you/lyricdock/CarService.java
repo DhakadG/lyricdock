@@ -1,6 +1,7 @@
 package com.you.lyricdock;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.graphics.Bitmap;
@@ -51,7 +52,8 @@ public class CarService extends MediaBrowserService implements Runnable {
     private volatile CarSong song;
     private volatile CarSong web;
     private volatile long pollAt;
-    private List<CarLine> lines;
+    private List<CarLine> raw, lines, parts; // as found; in the letters asked for; as the player's row can show them
+    private String cut = "";
     private List<MediaDescription> queue = new ArrayList<MediaDescription>();
     private String queueFor = "", likedFor = "", artFor = "", metaKey = "", stateKey = "", queueKey = "";
     private int pollMiss;
@@ -59,6 +61,12 @@ public class CarService extends MediaBrowserService implements Runnable {
     private boolean queueRead, queueKnown; // asked once; answered
     private boolean liked, likedKnown, pollBusy, songDirty = true;
     private CarSong phone;
+    private boolean phonePlays; // as it says itself, without the patience below
+    private long gapSince; // the player here stopped or went without a word: maybe only between two songs
+    private long pausedAt; // our own Pause: no patience then
+    private CarOp stop;
+    private int libTries;
+    private long libAt;
     private volatile Bitmap webArt;
     private long basePos, baseAt, errorUntil;
     private String error;
@@ -96,6 +104,35 @@ public class CarService extends MediaBrowserService implements Runnable {
         session = null;
         MediaNotif.again(null);
         super.onDestroy();
+    }
+
+    // Android Auto lets go of a media app for a moment when it shows another one. The player would end with that and be gone
+    // from its screen: so this also runs by itself, until the car has been away for half a minute.
+    @Override
+    public android.os.IBinder onBind(Intent i) {
+        try {
+            startService(new Intent(this, CarService.class));
+        } catch (Exception notNow) { // (Android can refuse it in the background: then it lives as long as it is bound)
+        }
+        return super.onBind(i);
+    }
+
+    @Override
+    public int onStartCommand(Intent i, int flags, int id) {
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public boolean onUnbind(Intent i) {
+        stop = new CarOp(this, CarOp.STOP, null, 0);
+        h.postDelayed(stop, 30000);
+        return true; // (onRebind, please)
+    }
+
+    @Override
+    public void onRebind(Intent i) {
+        if (stop != null) h.removeCallbacks(stop);
+        stop = null;
     }
 
     // Who may look: Android Auto, the system and Google's assistant. Not the Bluetooth service (it opens every media app when
@@ -174,11 +211,16 @@ public class CarService extends MediaBrowserService implements Runnable {
     public void run() {
         h.removeCallbacks(this);
         if (session == null) return;
-        if (songDirty) {
-            songDirty = false;
-            phone = PlayerWatch.song();
-        }
         long now = SystemClock.elapsedRealtime();
+        boolean starts = false;
+        if (songDirty || gapSince > 0) {
+            songDirty = false;
+            CarSong p = PlayerWatch.song();
+            boolean plays = p != null && p.playing && p.speed > 0;
+            starts = plays && !phonePlays;
+            phonePlays = plays;
+            phone = patient(p, now);
+        }
         if (phone != null && phone.playing) web = null; // an old answer must not take over at the next pause
         // The account's song keeps the screen when it is paused: a player left paused on this phone would take over, and the
         // next Play would go to it.
@@ -194,8 +236,9 @@ public class CarService extends MediaBrowserService implements Runnable {
         }
         boolean changed = s != null && (song == null || !song.id.equals(s.id));
         song = s;
+        if (s != null && s.playing && (changed || starts)) comeToFront();
         if (changed) {
-            lines = null;
+            raw = lines = parts = null;
             notifyChildrenChanged(LYRICS);
             queue = new ArrayList<MediaDescription>();
             queueFor = likedFor = queueKey = "";
@@ -206,8 +249,12 @@ public class CarService extends MediaBrowserService implements Runnable {
         long wait = 1000;
         if (s != null) {
             List<CarLine> l = CarLyrics.of(s);
-            if (l != lines) {
-                lines = l;
+            String want = prefs.getString("roman", "smart") + mode() + size();
+            if (l != raw || !want.equals(cut)) {
+                raw = l;
+                cut = want;
+                lines = CarLyrics.in(l, prefs.getString("roman", "smart"));
+                parts = CarFit.parts(lines, size() * (mode() == CarText.UNDER ? CarText.SMALL : CarText.BIG));
                 notifyChildrenChanged(LYRICS);
             }
             if (!queueFor.equals(s.id) || (s.playing && now >= queueAgain)) { // again: songs get queued, signals come back
@@ -231,12 +278,53 @@ public class CarService extends MediaBrowserService implements Runnable {
                 webArt = null;
                 net.post(new CarOp(this, CarOp.ART, s.artUrl, 0));
             }
-            CarText t = CarText.of(s, l, mode(), delay());
+            CarText t = CarText.of(s, parts, mode(), delay(), size());
             if (s.playing) wait = t.next;
+            if (gapSince > 0) wait = Math.min(wait, 250);
             metadata(s, t);
         }
         state(s, now);
         h.postDelayed(this, wait);
+    }
+
+    // Between two songs a player can say "paused", or nothing at all, for a moment. Passed on, Android Auto would take
+    // LyricDock for finished and show the next player that starts: Spotify itself. So a pause counts after a second and a
+    // half (at once when it was pressed here), and a player that is gone leaves its last song, paused.
+    private CarSong patient(CarSong p, long now) {
+        CarSong was = phone;
+        if (was == null || was.web || (p != null && (p.playing || !was.playing)) || (p == null && !was.playing)) {
+            gapSince = 0;
+            return p == null ? was : p;
+        }
+        if (gapSince == 0) gapSince = now;
+        CarSong s = copy(p == null ? was : p);
+        s.art = (p == null ? was : p).art;
+        s.speed = 0;
+        s.playing = now - gapSince < (p == null ? 4000 : 1500) && now - pausedAt > 3000;
+        if (!s.playing) gapSince = 0;
+        return s;
+    }
+
+    // Android Auto shows the player that started last, and Spotify starts anew with every song: so LyricDock does too, just
+    // after it. (Skipping puts a session first in Android's list, and playing follows from it.)
+    private void comeToFront() {
+        if (!prefs.getBoolean("front", true)) return;
+        h.removeCallbacksAndMessages(LYRICS); // (LYRICS only marks them)
+        long t = SystemClock.uptimeMillis();
+        h.postAtTime(new CarOp(this, CarOp.FRONT, null, 0), LYRICS, t + 400);
+        h.postAtTime(new CarOp(this, CarOp.FRONT, null, 0), LYRICS, t + 1800);
+    }
+
+    void front() {
+        CarSong s = song;
+        if (session == null || s == null || !s.playing) return;
+        session.setPlaybackState(built(s, PlaybackState.STATE_SKIPPING_TO_NEXT, null));
+        stateKey = "";
+        state(s, SystemClock.elapsedRealtime());
+    }
+
+    private double size() {
+        return prefs.getInt("size", 100) / 100.0;
     }
 
     private void metadata(CarSong s, CarText t) {
@@ -259,12 +347,17 @@ public class CarService extends MediaBrowserService implements Runnable {
         String err = error != null && now < errorUntil ? error : null;
         long p = s == null ? 0 : s.now();
         // The car runs the clock itself: only a jump (a seek, a late correction) is news.
-        long shown = basePos + (s != null && s.playing ? now - baseAt : 0);
-        String key = (s == null ? "-" : s.id + s.playing) + liked + likedKnown + mode() + err;
+        long shown = basePos + (s != null && s.playing ? (long) ((now - baseAt) * s.speed) : 0);
+        String key = (s == null ? "-" : s.id + s.playing + s.speed) + liked + likedKnown + mode() + err;
         if (key.equals(stateKey) && Math.abs(p - shown) < 1200) return;
         stateKey = key;
         basePos = p;
         baseAt = now;
+        session.setPlaybackState(
+                built(s, s == null ? PlaybackState.STATE_NONE : s.playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED, err));
+    }
+
+    private PlaybackState built(CarSong s, int is, String err) {
         PlaybackState.Builder b =
                 new PlaybackState.Builder()
                         .setActions(
@@ -278,12 +371,7 @@ public class CarService extends MediaBrowserService implements Runnable {
                                         | PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM
                                         | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
                                         | PlaybackState.ACTION_PLAY_FROM_SEARCH)
-                        .setState(
-                                s == null
-                                        ? PlaybackState.STATE_NONE
-                                        : s.playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                                p,
-                                s != null && s.playing ? s.speed : 0f);
+                        .setState(is, s == null ? 0 : s.now(), is == PlaybackState.STATE_PLAYING ? s.speed : 0f);
         if (err != null) b.setErrorMessage(err);
         if (likedKnown)
             b.addCustomAction(
@@ -294,7 +382,7 @@ public class CarService extends MediaBrowserService implements Runnable {
                 "do:line",
                 mode() == CarText.OFF ? "Show lyrics" : "Hide lyrics",
                 mode() == CarText.OFF ? R.drawable.car_lyrics_off : R.drawable.car_lyrics);
-        session.setPlaybackState(b.build());
+        return b.build();
     }
 
     private void fail(String text) {
@@ -307,11 +395,11 @@ public class CarService extends MediaBrowserService implements Runnable {
 
     void cmd(String c, long arg) {
         CarSong s = song;
-        if (s != null && !s.web) {
-            PlayerWatch.cmd(c, arg);
-            return; // its answer comes through PlayerWatch
-        }
-        if (s != null) { // the account answers in a second or so: show it now
+        if ("pause".equals(c)) pausedAt = SystemClock.elapsedRealtime();
+        else if ("play".equals(c)) pausedAt = 0;
+        if ("next".equals(c) || "prev".equals(c)) front();
+        if (s != null && !s.web && PlayerWatch.cmd(c, arg)) return; // its answer comes through PlayerWatch
+        if (s != null && s.web) { // the account answers in a second or so: show it now
             CarSong n = copy(s);
             if ("play".equals(c) || "pause".equals(c)) n.playing = "play".equals(c);
             else if ("seek".equals(c)) n.pos = arg;
@@ -331,6 +419,7 @@ public class CarService extends MediaBrowserService implements Runnable {
         n.dur = s.dur;
         n.web = s.web;
         n.playing = s.playing;
+        n.speed = s.speed;
         n.pos = s.now();
         n.at = SystemClock.elapsedRealtime();
         return n;
@@ -363,7 +452,11 @@ public class CarService extends MediaBrowserService implements Runnable {
         } else if (id.equals("set:earlier") || id.equals("set:later")) {
             int d = (int) delay() + (id.equals("set:later") ? 250 : -250);
             prefs.edit().putInt("delay", Math.max(-3000, Math.min(3000, d))).apply();
-        } else if (id.equals("set:reset")) prefs.edit().putInt("delay", 0).apply();
+        } else if (id.equals("set:size")) {
+            int z = prefs.getInt("size", 100);
+            prefs.edit().putInt("size", z == 100 ? 140 : z == 140 ? 0 : z == 0 ? 80 : 100).apply();
+        } else if (id.equals("set:front")) prefs.edit().putBoolean("front", !prefs.getBoolean("front", true)).apply();
+        else if (id.equals("set:reset")) prefs.edit().putInt("delay", 0).apply();
         if (id.startsWith("set:") || id.equals("do:line")) notifyChildrenChanged(SETTINGS);
         poke(false);
     }
@@ -413,10 +506,17 @@ public class CarService extends MediaBrowserService implements Runnable {
         } else if (SETTINGS.equals(parent)) settingRows(r);
         else if (LIBRARY.equals(parent) && SpotifyApi.signedIn(this)) {
             CarOp o = new CarOp(this, CarOp.LIBRARY, null, 0);
-            o.result = result;
-            result.detach();
-            net.post(o);
-            return;
+            r = rows(SpotifyApi.library(this)); // the last one at once; what is new follows
+            boolean old = SystemClock.elapsedRealtime() - libAt > 60000 || libAt == 0;
+            if (r.isEmpty()) {
+                o.result = result;
+                result.detach();
+            }
+            if (r.isEmpty() || old) {
+                net.removeCallbacksAndMessages(LIBRARY);
+                net.postAtTime(o, r.isEmpty() ? null : LIBRARY, SystemClock.uptimeMillis());
+            }
+            if (r.isEmpty()) return;
         } else if (LIBRARY.equals(parent))
             r.add(note("Sign in to Spotify in LyricDock", "On your phone: Settings, Music. Only when parked."));
         result.sendResult(r);
@@ -446,9 +546,13 @@ public class CarService extends MediaBrowserService implements Runnable {
         for (int i = 0; i < from; i++) r.add(lineRow(lines.get(i), "Earlier in the song"));
     }
 
-    private static MediaBrowser.MediaItem lineRow(CarLine l, String group) {
+    // A long line goes on in the row's second text.
+    private MediaBrowser.MediaItem lineRow(CarLine l, String group) {
         long s = l.t / 1000;
-        return play("line:" + l.t, l.s, String.format(java.util.Locale.US, "%d:%02d", s / 60, s % 60), null, group);
+        List<String> p = CarFit.split(l.s, 1.4 * CarText.BIG * size());
+        String at = String.format(java.util.Locale.US, "%d:%02d", s / 60, s % 60),
+                rest = p.size() > 1 ? l.s.substring(p.get(0).length()).trim() : at;
+        return play("line:" + l.t, p.get(0), rest, null, group);
     }
 
     private void settingRows(List<MediaBrowser.MediaItem> r) {
@@ -458,6 +562,16 @@ public class CarService extends MediaBrowserService implements Runnable {
         r.add(play("do:line", off ? "Show lyrics" : "Hide lyrics", off ? "Off now" : "On now", null, g));
         r.add(play("set:place", top ? "Move the line under the song" : "Make the line the big text", top ? "Big text now" : "Under the song now", null, g));
         String is = d == 0 ? "On time" : String.format(java.util.Locale.US, "%.2f s %s", Math.abs(d) / 1000.0, d > 0 ? "later" : "earlier");
+        int z = prefs.getInt("size", 100);
+        r.add(
+                play(
+                        "set:size",
+                        "Long lines",
+                        z == 0 ? "Never split" : "Split for " + (z == 80 ? "a narrow" : z == 140 ? "a wide" : "a normal") + " screen",
+                        null,
+                        g));
+        boolean front = prefs.getBoolean("front", true);
+        r.add(play("set:front", "Stay on screen when the song changes", front ? "On" : "Off", null, g));
         r.add(play("set:earlier", "Lyrics earlier", is, null, t));
         r.add(play("set:later", "Lyrics later", is, null, t));
         r.add(play("set:reset", "Reset timing", null, null, t));
@@ -649,26 +763,76 @@ public class CarService extends MediaBrowserService implements Runnable {
         answer(SpotifyApi.play(this, body));
     }
 
-    List<MediaBrowser.MediaItem> library() {
-        List<MediaBrowser.MediaItem> r = new ArrayList<MediaBrowser.MediaItem>();
-        JSONObject j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/me/playlists?limit=50", null));
+    List<MediaBrowser.MediaItem> library() throws Exception {
+        String had = SpotifyApi.library(this);
+        Http pl = SpotifyApi.call(this, "GET", "/me/playlists?limit=50", null);
+        int trouble = SpotifyApi.trouble;
+        JSONObject j = SpotifyApi.json(pl);
         JSONArray a = j == null ? null : j.optJSONArray("items");
         if (a == null) {
-            r.add(note("Spotify isn't answering", "Try again in a moment"));
+            // Again by itself, a few times: 4, 16, 64 s. Not when only signing in again helps.
+            boolean no = pl != null ? pl.status == 401 || pl.status == 403 : trouble == SpotifyApi.SIGN_IN;
+            if (!no && libTries < 3) {
+                net.removeCallbacksAndMessages(LIBRARY);
+                net.postAtTime(new CarOp(this, CarOp.LIBRARY, null, 0), LIBRARY, SystemClock.uptimeMillis() + (4000L << (2 * libTries++)));
+            }
+            List<MediaBrowser.MediaItem> r = rows(had);
+            if (r.isEmpty())
+                r.add(
+                        no
+                                ? note("Sign in to Spotify again in LyricDock", "On your phone: Settings, Music. Only when parked.")
+                                : trouble == SpotifyApi.OFFLINE
+                                ? note("No connection to Spotify", "Trying again by itself")
+                                : note("Spotify is busy", "Trying again by itself" + (pl == null ? "" : " (" + pl.status + ")")));
             return r;
         }
-        r.add(play("play:liked", "Liked Songs", "The latest 50", icon(R.drawable.car_heart_on), "Your playlists"));
+        libTries = 0;
+        libAt = SystemClock.elapsedRealtime();
+        JSONArray out = new JSONArray();
+        out.put(new JSONObject().put("id", "play:liked").put("t", "Liked Songs").put("s", "The latest 50"));
         for (int i = 0; i < a.length(); i++) {
             JSONObject p = a.optJSONObject(i), o = p == null ? null : p.optJSONObject("owner");
-            if (p == null) continue;
-            String art = SpotifyApi.image(p.optJSONArray("images"), 100);
-            r.add(
-                    play(
-                            "play:" + p.optString("uri"),
-                            p.optString("name"),
-                            o == null ? "" : o.optString("display_name"),
-                            art.isEmpty() ? null : Uri.parse(art),
-                            "Your playlists"));
+            if (p != null) out.put(shelf(p, o == null ? "" : o.optString("display_name"), "Your playlists"));
+        }
+        j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/me/albums?limit=50", null));
+        a = j == null ? null : j.optJSONArray("items");
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject p = a.optJSONObject(i), al = p == null ? null : p.optJSONObject("album");
+            if (al != null) out.put(shelf(al, SpotifyApi.artists(al), "Your albums"));
+        }
+        String now = out.toString();
+        if (!now.equals(had)) {
+            SpotifyApi.library(this, now);
+            notifyChildrenChanged(LIBRARY);
+        }
+        return rows(now);
+    }
+
+    private static JSONObject shelf(JSONObject p, String by, String group) throws Exception {
+        return new JSONObject()
+                .put("id", "play:" + p.optString("uri"))
+                .put("t", p.optString("name"))
+                .put("s", by)
+                .put("a", SpotifyApi.image(p.optJSONArray("images"), 100))
+                .put("g", group);
+    }
+
+    private List<MediaBrowser.MediaItem> rows(String json) {
+        List<MediaBrowser.MediaItem> r = new ArrayList<MediaBrowser.MediaItem>();
+        try {
+            JSONArray a = new JSONArray(json.isEmpty() ? "[]" : json);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                String id = o.optString("id"), art = o.optString("a");
+                r.add(
+                        play(
+                                id,
+                                o.optString("t"),
+                                o.optString("s"),
+                                id.equals("play:liked") ? icon(R.drawable.car_heart_on) : art.isEmpty() ? null : Uri.parse(art),
+                                o.optString("g", "Your playlists")));
+            }
+        } catch (Exception broken) {
         }
         return r;
     }

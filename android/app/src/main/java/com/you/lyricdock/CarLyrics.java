@@ -22,6 +22,7 @@ final class CarLyrics implements Runnable {
     private static final LinkedHashMap<String, List<CarLine>> found =
             new LinkedHashMap<String, List<CarLine>>();
     private static final LinkedHashMap<String, Long> asked = new LinkedHashMap<String, Long>();
+    private static final LinkedHashMap<String, String> names = new LinkedHashMap<String, String>();
     private static final Pattern STAMP = Pattern.compile("\\[(\\d+):(\\d+(?:[.:]\\d+)?)\\]"),
             ROW = Pattern.compile("^((?:\\[\\d+:\\d+(?:[.:]\\d+)?\\])+)\\s*(.*)");
 
@@ -41,6 +42,10 @@ final class CarLyrics implements Runnable {
         synchronized (found) {
             List<CarLine> l = found.get(s.id);
             if (l != null) return l;
+            // The page can know the song by another id (from the computer or the account; the player here names none).
+            String page = names.get(name(s.title, s.artist));
+            l = page == null ? null : found.get(page);
+            if (l != null) return l;
             Long at = asked.get(s.id);
             long now = android.os.SystemClock.elapsedRealtime();
             // (Players name a song a moment before its length, and LRCLIB can't tell same-named songs
@@ -51,6 +56,10 @@ final class CarLyrics implements Runnable {
         }
         new Thread(new CarLyrics(s), "car-lyrics").start();
         return null;
+    }
+
+    private static String name(String title, String artist) {
+        return words(title) + '\n' + words(artist.split(",")[0]);
     }
 
     // Only what is already here (MediaNotif: the page looks lyrics up itself).
@@ -80,15 +89,26 @@ final class CarLyrics implements Runnable {
         MediaNotif.again(id);
     }
 
-    // [{t, e, s}] from the page (features.js), for the song it calls id.
-    static void fromPage(String id, String json) {
+    // [{t, e, s, w}] from the page (features.js), for the song it calls id.
+    static void fromPage(String id, String title, String artist, String json) {
         try {
+            synchronized (found) {
+                names.put(name(title, artist), id);
+                trim(names);
+            }
             JSONArray a = new JSONArray(json);
             List<CarLine> l = new ArrayList<CarLine>();
             for (int i = 0; i < a.length() && i < 600; i++) {
                 JSONObject o = a.getJSONObject(i);
                 String s = o.optString("s").trim();
-                if (!s.isEmpty()) l.add(new CarLine(o.optLong("t"), o.optLong("e"), s));
+                if (s.isEmpty()) continue;
+                CarLine x = new CarLine(o.optLong("t"), o.optLong("e"), s);
+                JSONArray w = o.optJSONArray("w");
+                if (w != null) {
+                    x.w = new long[w.length()];
+                    for (int k = 0; k < x.w.length; k++) x.w[k] = w.optLong(k);
+                }
+                l.add(x);
             }
             if (!l.isEmpty()) keep(id, l, true);
             else { // the page shows none any more
@@ -100,6 +120,18 @@ final class CarLyrics implements Runnable {
             }
         } catch (Exception ignored) {
         }
+    }
+
+    // In the letters Settings -> Romanization asks for, like on the phone (the page's already are).
+    static List<CarLine> in(List<CarLine> l, String roman) {
+        if (l == null) return null;
+        List<CarLine> out = new ArrayList<CarLine>();
+        for (CarLine x : l) {
+            CarLine n = new CarLine(x.t, x.e, Roman.line(x.s, roman));
+            n.w = x.w;
+            out.add(n);
+        }
+        return out;
     }
 
     // The line sung at p, or -1 in a gap (a little after a line ends it still counts, like the page's lineAt).
@@ -117,12 +149,6 @@ final class CarLyrics implements Runnable {
         }
     }
 
-    // "Song - Remastered 2011", "Song (feat. X)" -> "Song"
-    static String bare(String s) {
-        String b = s.replaceAll("\\s*[(\\[][^)\\]]*[)\\]]", "").replaceAll("\\s+-\\s+.*$", "").trim();
-        return b.isEmpty() ? s : b;
-    }
-
     private static String q(String s) throws Exception {
         return URLEncoder.encode(s, "UTF-8");
     }
@@ -131,7 +157,7 @@ final class CarLyrics implements Runnable {
         String first = artist.split(",")[0].trim();
         List<CarLine> l = exact(first);
         if ((l == null || l.isEmpty()) && !first.equals(artist)) l = exact(artist); // "Tyler, The Creator" is one name
-        String[] asks = {title + " " + first, bare(title) + " " + first, bare(title)};
+        String[] asks = {title + " " + first, CarFit.bare(title) + " " + first, CarFit.bare(title)};
         for (int i = 0; (l == null || l.isEmpty()) && i < asks.length; i++) {
             if (i > 0 && asks[i].equals(asks[i - 1])) continue;
             String r = Http.get("https://lrclib.net/api/search?q=" + q(asks[i]));
@@ -166,7 +192,7 @@ final class CarLyrics implements Runnable {
     // A search finds the words anywhere: somebody else's song of this name is no answer. Same rule as Match.same in
     // phone.js (another script can't be compared: the length decides).
     private boolean same(JSONObject o) {
-        String a = words(bare(title)), b = words(bare(o.optString("trackName")));
+        String a = words(CarFit.bare(title)), b = words(CarFit.bare(o.optString("trackName")));
         if (!a.isEmpty() && !b.isEmpty() && latin(a) == latin(b)
                 && !a.equals(b) && !a.startsWith(b + " ") && !b.startsWith(a + " ")) return false;
         a = words(artist);

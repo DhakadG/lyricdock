@@ -69,7 +69,7 @@ class MediaNotif implements Runnable {
     public void run() {
         long next = 1000;
         try {
-            CarText t = CarText.of(song, mode == CarText.OFF ? null : CarLyrics.known(song.id), mode, delay);
+            CarText t = CarText.of(song, mode == CarText.OFF ? null : CarLyrics.known(song.id), mode, delay, 0);
             next = t.next;
             title = t.top;
             artist = t.under;

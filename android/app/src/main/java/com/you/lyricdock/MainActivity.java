@@ -480,10 +480,18 @@ public class MainActivity extends Activity
         MediaNotif.set(this, s, line, delay);
     }
 
-    // The lyrics on screen ([{t, e, s}]) for the media notification and the car.
+    // The lyrics on screen ([{t, e, s, w}]) for the media notification and the car.
     @JavascriptInterface
-    public void songLyrics(String id, String json) {
-        if (id != null && json != null) CarLyrics.fromPage(id, json);
+    public void songLyrics(String id, String title, String artist, String json) {
+        if (id != null && title != null && artist != null && json != null) CarLyrics.fromPage(id, title, artist, json);
+    }
+
+    // Settings -> Romanization, kept for the car: there the page is usually not running.
+    @JavascriptInterface
+    public void carRoman(String mode) {
+        if (mode == null || !mode.matches("[a-z]{1,10}")) return;
+        getSharedPreferences("car", MODE_PRIVATE).edit().putString("roman", mode).apply();
+        CarService.poke(false);
     }
 
     // The Spotify sign-in, shared with the car (SpotifyApi): the page's to it, and one refreshed there back.
