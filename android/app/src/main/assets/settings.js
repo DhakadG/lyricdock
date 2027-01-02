@@ -1598,7 +1598,7 @@ const Settings = (() => {
       def: '',
       placeholder: 'sl_pk_…',
       desc: 'Your own publishable key with "No origin header" allowed. Fills gaps the desktop cache misses.',
-      help: 'Get one at developers.spicylyrics.org → your application → Client access (no backend) → publishable key (sl_pk_…), with "No origin header" allowed. Never paste a secret key (sl_sk_…). Optional: LyricDock signed in gets word-synced lyrics through LyricDock\'s own server, on the phone and the web app. A key of your own is used instead when set.',
+      help: 'Not needed when signed in to LyricDock: word-synced lyrics come through LyricDock\'s own server. Spicy Lyrics now gives keys to invited developers only and is closing this direct way for apps, so leave it empty unless you already have a publishable key (sl_pk_…) with "No origin header" allowed; that is used instead while it works. It does not raise the limit. Never paste a secret key (sl_sk_…).',
     },
     { type: 'heading', label: 'Song details' },
     {

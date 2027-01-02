@@ -52,6 +52,8 @@ final class Http {
             Http r = new Http();
             r.status = c.getResponseCode();
             r.retryAfter = c.getHeaderFieldInt("Retry-After", 0);
+            if (r.retryAfter == 0 && r.status == 429)
+                r.retryAfter = c.getHeaderFieldInt("RateLimit-Reset", 0);
             InputStream in = r.status < 400 ? c.getInputStream() : c.getErrorStream();
             if (in != null) r.text = new String(bytes(in), "UTF-8");
             return r;

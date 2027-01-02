@@ -65,13 +65,49 @@ async function lyrics(req, env, ctx, id) {
   const key = new Request(`https://lyrics.cache.invalid/v1/${id}`),
     hit = await caches.default.match(key);
   if (hit) return json(hit.body, hit.status);
+  // by: whose limit it was - the app says "Spicy Lyrics is rate-limiting" only when it is (api.js refused)
+  const stop = (status, error, by, retry) => json(JSON.stringify({ error, by, retry }), status);
   if (env.LYRICS_LIMIT && !(await env.LYRICS_LIMIT.limit({ key: me.email || me.sub })).success)
-    return no(429, 'slow down');
+    return stop(429, 'slow down', 'lyricdock', 60);
+  // Spicy refused a moment ago: nobody asks again until the time it gave.
+  const pause = new Request('https://lyrics.cache.invalid/pause'),
+    held = await caches.default.match(pause);
+  if (held) {
+    const h = await held.json();
+    return stop(h.status, h.error, 'spicy', Math.max(1, Math.ceil((h.until - Date.now()) / 1000)));
+  }
   const r = await fetch(`https://api.spicylyrics.org/v1/lyrics/${id}`, {
     headers: { authorization: `Bearer ${env.SPICY_KEY}`, accept: 'application/json' },
   }).catch(() => null);
   if (!r) return no(502, 'lyrics unreachable');
   const body = await r.text();
+  if ([401, 403, 429, 503].includes(r.status)) {
+    let b = {};
+    try {
+      b = JSON.parse(body)?.Body ?? {};
+    } catch {}
+    const error = String(b.error ?? 'refused').slice(0, 60),
+      asked = +(r.headers.get('retry-after') || r.headers.get('ratelimit-reset')) || 0,
+      retry = Math.min(Math.max(asked, 60), 3600),
+      status = r.status === 401 ? 403 : r.status; // 401 would read as "sign in to LyricDock"
+    // Which limit it was: dashboard -> Workers -> lyricdock-app -> Logs. No song, no account.
+    console.warn(
+      'spicy refused',
+      r.status,
+      error,
+      String(b.message ?? '').slice(0, 200),
+      `limit=${r.headers.get('ratelimit-limit')} retry=${asked}`,
+    );
+    ctx.waitUntil(
+      caches.default.put(
+        pause,
+        new Response(JSON.stringify({ status, error, until: Date.now() + retry * 1000 }), {
+          headers: { 'content-type': 'application/json', 'cache-control': `max-age=${retry}` },
+        }),
+      ),
+    );
+    return stop(status, error, 'spicy', retry);
+  }
   // Found (7 days) and "no lyrics" (1 day: a sync may get uploaded) are kept; errors and rate limits never are.
   if (r.ok || r.status === 404)
     ctx.waitUntil(
@@ -105,7 +141,8 @@ async function findLyrics(req, env, ctx) {
   );
   const hit = await caches.default.match(key);
   if (hit) return out(hit.body);
-  if (env.LYRICS_LIMIT && !(await env.LYRICS_LIMIT.limit({ key: me.email || me.sub })).success)
+  // its own count: these searches used to eat the allowance of /lyrics
+  if (env.LYRICS_LIMIT && !(await env.LYRICS_LIMIT.limit({ key: `find:${me.email || me.sub}` })).success)
     return out('{"error":"slow down"}', 429);
   const { found, complete } = await find(want),
     body = JSON.stringify(found);

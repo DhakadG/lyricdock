@@ -19,12 +19,13 @@ class LyricsFetch implements Runnable {
 
     @Override
     public void run() {
-        int status = 0;
+        int status = 0, retry = 0;
         String text = "";
         try {
             Http r = Http.send("GET", "https://api.spicylyrics.org/v1/lyrics/" + id, key, null, null);
             status = r.status;
             text = r.text;
+            retry = r.retryAfter;
         } catch (Exception ignored) {
         }
         try {
@@ -34,6 +35,7 @@ class LyricsFetch implements Runnable {
                             .put("id", id)
                             .put("status", status)
                             .put("text", text)
+                            .put("retry", retry)
                             .toString());
         } catch (Exception ignored) {
         }
