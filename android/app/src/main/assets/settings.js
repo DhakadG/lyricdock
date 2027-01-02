@@ -1135,7 +1135,7 @@ const Settings = (() => {
           : window.Web?.loggedIn()
             ? 'Ready with your Spotify account - allow Music from other apps for exact timing'
             : 'Allow Music from other apps, or sign in to Spotify, first',
-      help: "LyricDock on your car's screen: the line being sung in the player, the whole song in the Lyrics tab (tap a line to jump to it), what's up next, your playlists and albums, and lyrics settings. Romanization is the one set here. Google allows no moving text while driving, so the lines change instead of animating, and a long line comes in parts. The app isn't from the Play Store, so Android Auto hides it until you allow that once: Android Auto settings → tap Version and permission info 10 times → ⋮ → Developer settings → Unknown sources. Then add it under Customize launcher.",
+      help: "LyricDock on your car's screen: the line being sung in the player, the whole song in the Lyrics tab (tap a line to jump to it), what's up next, recently played songs, your playlists, albums and podcasts, and lyrics settings. Its buttons: like, lyrics, sing that line again, shuffle and repeat. Romanization is the one set here. Google allows no moving text while driving, so the lines change instead of animating, and a long line comes in parts. The app isn't from the Play Store, so Android Auto hides it until you allow that once: Android Auto settings → tap Version and permission info 10 times → ⋮ → Developer settings → Unknown sources. Then add it under Customize launcher.",
     },
     // Signing in goes through the setup screen: the dashboard link, the redirect URI and the errors live there.
     {
