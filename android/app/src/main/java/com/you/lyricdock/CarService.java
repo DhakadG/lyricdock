@@ -30,8 +30,8 @@ import java.util.List;
 // so the lyrics step line by line in the player's text, and the whole song is a list in the Lyrics tab.
 //
 // It works with the phone locked and the app closed: the song comes from the player on this phone (PlayerWatch, needs
-// Notification access), else from the Spotify account (SpotifyApi); the lyrics from the page while it runs, else LRCLIB
-// (CarLyrics). LyricDock plays nothing itself: every button goes on to the player.
+// Notification access), else from the Spotify account (SpotifyApi); the lyrics from the page while it runs, else asked
+// for here (CarLyrics). LyricDock plays nothing itself: every button goes on to the player.
 // Everything here runs on the main thread, except what CarOp runs on `net`.
 public class CarService extends MediaBrowserService implements Runnable {
     static volatile CarService on;
@@ -257,7 +257,7 @@ public class CarService extends MediaBrowserService implements Runnable {
         if (error != null && now < errorUntil) wait = 1000;
         if (asks) wait = Math.min(wait, Math.max(250, pollAt - now));
         if (s != null) {
-            List<CarLine> l = CarLyrics.of(s);
+            List<CarLine> l = CarLyrics.of(this, s);
             String want = prefs.getString("roman", "smart") + mode() + size();
             if (l != raw || !want.equals(cut)) {
                 raw = l;
@@ -641,7 +641,7 @@ public class CarService extends MediaBrowserService implements Runnable {
         boolean front = prefs.getBoolean("front", true);
         r.add(play("set:front", "Stay on screen when the song changes", front ? "On" : "Off", null, g));
         boolean light = prefs.getBoolean("light", true);
-        r.add(play("set:light", "Save memory while driving", light ? "On" : "Off: more lyrics sources, a heavier app", null, g));
+        r.add(play("set:light", "Save memory while driving", light ? "On" : "Off: the app stays open, and is heavier", null, g));
         r.add(play("set:earlier", "Lyrics earlier", is, null, t));
         r.add(play("set:later", "Lyrics later", is, null, t));
         r.add(play("set:reset", "Reset timing", null, null, t));

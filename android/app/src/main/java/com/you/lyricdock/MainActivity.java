@@ -571,6 +571,12 @@ public class MainActivity extends Activity
         CarService.poke(false);
     }
 
+    // What the lyrics sources need, kept for when this page is closed (CarSources).
+    @JavascriptInterface
+    public void carSources(String json) {
+        if (json != null && json.length() < 20000) CarSources.keep(this, json);
+    }
+
     // The Spotify sign-in, shared with the car (SpotifyApi): the page's to it, and one refreshed there back.
     @JavascriptInterface
     public void spotifyKeep(String json) {

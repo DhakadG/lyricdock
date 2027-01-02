@@ -5,6 +5,7 @@ final class CarLine implements Comparable<CarLine> {
     final long t;
     long e;
     final String s;
+    String r; // its romanization, where the source has one
     long[] w; // when each of its words starts, if known
 
     CarLine(long t, long e, String s) {

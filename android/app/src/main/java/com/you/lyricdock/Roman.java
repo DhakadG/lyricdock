@@ -77,6 +77,11 @@ final class Roman {
         return translit(s);
     }
 
+    // Whether that means Latin letters for this line: a source's own romanization is used then.
+    static boolean latin(String s, String mode) {
+        return !mode.matches("deva|guru|off") && ("always".equals(mode) || !HAS_DEVA.matcher(s).find());
+    }
+
     static String translit(String text) {
         if (!BRAHMIC.matcher(text).find() && !ARABIC.matcher(text).find()) return text;
         String out = each(TWO_RUN, each(OTHER_RUN, text, TO_DEVA), WORD);

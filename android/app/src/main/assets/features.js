@@ -3466,7 +3466,8 @@
     lyrSent = null,
     lyrFor = '',
     lyrKey = '',
-    romanSent = '';
+    romanSent = '',
+    srcSent = '';
   // Hidden, this page is closed after a while to free the phone's memory (MainActivity.spare): lyrics in the notification
   // and the car go on without it. Not while it does what only it can.
   let busySent = null;
@@ -3482,6 +3483,14 @@
   function nativePlayer() {
     tellBusy();
     if (S.roman !== romanSent) call('carRoman', (romanSent = S.roman)); // the car reads lyrics without this page too
+    const a = window.Account?.user(),
+      src = JSON.stringify({
+        token: a?.token ?? '',
+        exp: Math.floor(a?.exp ?? 0),
+        key: /^sl_pk_[\w-]+$/.test(S.apiKey || '') ? S.apiKey : '',
+        order: S.srcOrder ?? [],
+      });
+    if (src !== srcSent) call('carSources', (srcSent = src)); // and finds them in the same places
     if (P.id && P.lyrics && (P.lyrics !== lyrSent || lyrKey !== `${P.id}|${S.roman}|${S.hideExplicit}`)) {
       lyrSent = P.lyrics;
       lyrKey = `${P.id}|${S.roman}|${S.hideExplicit}`;

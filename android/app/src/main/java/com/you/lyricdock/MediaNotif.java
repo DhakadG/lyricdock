@@ -81,7 +81,7 @@ class MediaNotif implements Runnable {
     // The lyrics: the page's own, or looked up here while there is no page (CarLyrics), in the letters asked for.
     private List<CarLine> lines() {
         if (app.web != null) return CarLyrics.known(song.id);
-        List<CarLine> l = CarLyrics.of(song);
+        List<CarLine> l = CarLyrics.of(app, song);
         if (l != raw) {
             raw = l;
             read = CarLyrics.in(l, app.getSharedPreferences("car", Context.MODE_PRIVATE).getString("roman", "smart"));

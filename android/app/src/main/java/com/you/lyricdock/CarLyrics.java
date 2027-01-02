@@ -1,5 +1,7 @@
 package com.you.lyricdock;
 
+import android.content.Context;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -13,8 +15,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 // Line-synced lyrics for the car, by song. The page hands over its own while it runs (fromPage: more
-// sources, and in the script the user reads); otherwise LRCLIB is asked here, because in the car the
-// page is usually not running. Same lookup as Lrclib in spotify.js. No inner or anonymous classes (see
+// blended, and in the script the user reads); otherwise the same sources are asked here (CarSources, and
+// LRCLIB like Lrclib in spotify.js), because in the car the page is usually not running. No inner or anonymous classes (see
 // DockServer).
 final class CarLyrics implements Runnable {
     private static final int KEEP = 12;
@@ -28,8 +30,10 @@ final class CarLyrics implements Runnable {
 
     private final String id, title, artist, album;
     private final long dur;
+    private final Context c;
 
-    private CarLyrics(CarSong s) {
+    private CarLyrics(Context c, CarSong s) {
+        this.c = c;
         id = s.id;
         title = s.title;
         artist = s.artist;
@@ -38,7 +42,7 @@ final class CarLyrics implements Runnable {
     }
 
     // The song's lines; null = not known (yet), empty = there are none. Starts the lookup the first time.
-    static List<CarLine> of(CarSong s) {
+    static List<CarLine> of(Context c, CarSong s) {
         synchronized (found) {
             List<CarLine> l = found.get(s.id);
             if (l != null) return l;
@@ -54,7 +58,7 @@ final class CarLyrics implements Runnable {
             asked.put(s.id, now);
             trim(asked);
         }
-        new Thread(new CarLyrics(s), "car-lyrics").start();
+        new Thread(new CarLyrics(c.getApplicationContext(), s), "car-lyrics").start();
         return null;
     }
 
@@ -77,10 +81,10 @@ final class CarLyrics implements Runnable {
         }
     }
 
-    // page: the page's own, which win over the ones looked up here.
-    private static void keep(String id, List<CarLine> l, boolean page) {
+    // page: the page's own, which win over the ones looked up here. was: what the lookup itself put there before.
+    private static void keep(String id, List<CarLine> l, boolean page, List<CarLine> was) {
         synchronized (found) {
-            if (!page && found.containsKey(id)) return;
+            if (!page && found.get(id) != was) return;
             found.remove(id);
             found.put(id, l);
             trim(found);
@@ -110,7 +114,7 @@ final class CarLyrics implements Runnable {
                 }
                 l.add(x);
             }
-            if (!l.isEmpty()) keep(id, l, true);
+            if (!l.isEmpty()) keep(id, l, true, null);
             else { // the page shows none any more
                 synchronized (found) {
                     found.remove(id);
@@ -127,7 +131,7 @@ final class CarLyrics implements Runnable {
         if (l == null) return null;
         List<CarLine> out = new ArrayList<CarLine>();
         for (CarLine x : l) {
-            CarLine n = new CarLine(x.t, x.e, Roman.line(x.s, roman));
+            CarLine n = new CarLine(x.t, x.e, Roman.line(x.r != null && Roman.latin(x.s, roman) ? x.r : x.s, roman));
             n.w = x.w;
             out.add(n);
         }
@@ -143,10 +147,39 @@ final class CarLyrics implements Runnable {
 
     @Override
     public void run() {
-        try {
-            keep(id, lookup(), false);
-        } catch (Exception offline) { // asked again after RETRY_MS
+        CarSources more = new CarSources(c);
+        List<CarLine> best = null;
+        double rank = 0;
+        boolean offline = false;
+        // Each is shown as soon as it is there; the next is asked only if Settings -> Lyrics sources can want it more.
+        for (int i = 0; i < 3; i++) {
+            List<CarLine> l = null;
+            double k = 0;
+            try {
+                if (i == 1) {
+                    k = CarRank.of(more.order, "LRCLIB", "line");
+                    if (k > rank) l = lookup();
+                } else {
+                    if (i == 0) more.spicy(id.matches("[A-Za-z0-9]{22}") ? id : "");
+                    else if (rank < byName(more.order)) more.byName(title, artist, dur);
+                    else break;
+                    l = more.lines;
+                    k = more.rank;
+                }
+            } catch (Exception lost) { // asked again after RETRY_MS
+                offline = true;
+            }
+            if (l == null || l.isEmpty() || k <= rank) continue;
+            keep(id, l, false, best);
+            best = l;
+            rank = k;
         }
+        if (best == null && !offline) keep(id, new ArrayList<CarLine>(), false, null);
+    }
+
+    private static double byName(String[] order) {
+        return Math.max(
+                CarRank.top(order, "NetEase"), Math.max(CarRank.top(order, "Kugou"), CarRank.top(order, "QQ Music")));
     }
 
     private static String q(String s) throws Exception {

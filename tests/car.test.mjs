@@ -22,8 +22,9 @@ public class T {
     java.io.PrintStream out = new java.io.PrintStream(System.out, true, "UTF-8");
     while (in.hasNext()) {
       String[] f = in.next().replace("\\r", "").split("\\t", -1);
-      double n = f[0].equals("roman") ? 0 : Double.parseDouble(f[1]);
-      if (f[0].equals("roman")) out.println(Roman.line(f[2], f[1]));
+      double n = f[0].matches("roman|rank") ? 0 : Double.parseDouble(f[1]);
+      if (f[0].equals("rank")) out.println(CarRank.of(f[1].split(","), f[2], f[3]));
+      else if (f[0].equals("roman")) out.println(Roman.line(f[2], f[1]));
       else if (f[0].equals("split")) out.println(String.join("|", CarFit.split(f[2], n)));
       else if (f[0].equals("both")) out.println(CarFit.both(f[2], f[3], n));
       else if (f[0].equals("artists")) out.println(CarFit.artists(f[2], n));
@@ -55,7 +56,7 @@ const run = rows => {
 };
 
 try {
-  const java = ['Roman', 'CarFit', 'CarLine'].map(n => join(root, `java/com/you/lyricdock/${n}.java`));
+  const java = ['Roman', 'CarFit', 'CarLine', 'CarRank'].map(n => join(root, `java/com/you/lyricdock/${n}.java`));
   execFileSync(bin('javac'), ['-encoding', 'UTF-8', '-nowarn', '-d', dir, join(dir, 'T.java'), ...java], {
     stdio: 'pipe',
   });
@@ -91,6 +92,19 @@ try {
   rows.forEach(([, m, s], i) => assert.equal(got[i], want(s, m), `${m}: ${s}`));
   // "Always" leaves nothing in a script of India or Pakistan, in mixed lines too
   for (const s of texts.slice(0, 8)) assert.ok(!js.isIndic(got[texts.indexOf(s) * 5 + 1]), s);
+
+  // ---- lyrics sources: the same one wins as in lyrics.js rank()
+  const order = 'Apple Music:word,-NetEase:word,Spotify:line,LRCLIB:line,Apple Music:static';
+  assert.deepEqual(
+    run([
+      ['rank', order, 'Apple Music', 'word'],
+      ['rank', order, 'NetEase', 'word'],
+      ['rank', order, 'LRCLIB', 'line'],
+      ['rank', order, 'QQ Music', 'line'],
+      ['rank', order, 'Local DB', 'line'],
+    ]),
+    ['5.0', '0.0', '2.0', '0.0', '2.5'],
+  );
 
   // ---- rows
   const line = 'kyon hai ruthe ruthe mohan kyon',
