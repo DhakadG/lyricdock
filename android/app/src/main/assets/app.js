@@ -85,6 +85,8 @@ const send = o => {
 const sleep = t => new Promise(r => setTimeout(r, t));
 
 // ---- art cache: covers are decoded before they're shown, so animations never reveal a half-loaded image
+// Covers kept decoded (1.6 MB each): the song's, its neighbours' and a few before.
+const COVERS = window.LYRICDOCK_WEB ? 12 : 6;
 const arts = new Map(),
   pre = new Map(),
   ready = new Map(); // ready: url -> decoded image, readable synchronously
@@ -99,7 +101,7 @@ function art(url) {
       im.decode().then(
         () => {
           ready.set(url, im);
-          if (ready.size > 12) ready.delete(ready.keys().next().value);
+          if (ready.size > COVERS) ready.delete(ready.keys().next().value);
           return im;
         },
         () => {
@@ -108,7 +110,7 @@ function art(url) {
         },
       ),
     );
-    if (arts.size > 12) arts.delete(arts.keys().next().value);
+    if (arts.size > COVERS) arts.delete(arts.keys().next().value);
   }
   return arts.get(url);
 }
@@ -145,6 +147,8 @@ const Lite = (() => {
     res: () => RES[now()],
     level: now,
     show,
+    // Nothing ahead of time: a screen that struggles, or a phone told to save data.
+    thrifty: () => now() > 1 || !!navigator.connection?.saveData,
     // One frame on screen took d ms. Judged by the middle one of about five seconds, twice in a row: a song change or a
     // menu opening is no reason.
     frame(d) {

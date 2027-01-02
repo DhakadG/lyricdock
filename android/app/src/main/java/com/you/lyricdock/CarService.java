@@ -35,7 +35,7 @@ import java.util.List;
 // Everything here runs on the main thread, except what CarOp runs on `net`.
 public class CarService extends MediaBrowserService implements Runnable {
     static volatile CarService on;
-    private static final String ROOT = "root", LYRICS = "lyrics", QUEUE = "queue", LIBRARY = "library", SETTINGS = "settings";
+    private static final String ROOT = "root", LYRICS = "lyrics", QUEUE = "queue", LIBRARY = "library", SETTINGS = "settings", DEVICES = "devices";
     // androidx.media.utils.MediaConstants (this app has no androidx): how lists look, and headings in them
     private static final String STYLE_PLAYABLE = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT",
             STYLE_BROWSABLE = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT",
@@ -368,7 +368,7 @@ public class CarService extends MediaBrowserService implements Runnable {
         long p = s == null ? 0 : s.now();
         // The car runs the clock itself: only a jump (a seek, a late correction) is news.
         long shown = basePos + (s != null && s.playing ? (long) ((now - baseAt) * s.speed) : 0);
-        String key = (s == null ? "-" : s.id + s.playing + s.speed) + liked + likedKnown + mode() + err;
+        String key = (s == null ? "-" : s.id + s.playing + s.speed) + liked + likedKnown + modes() + mode() + err;
         if (key.equals(stateKey) && Math.abs(p - shown) < 1200) return;
         stateKey = key;
         basePos = p;
@@ -402,7 +402,35 @@ public class CarService extends MediaBrowserService implements Runnable {
                 "do:line",
                 mode() == CarText.OFF ? "Show lyrics" : "Hide lyrics",
                 mode() == CarText.OFF ? R.drawable.car_lyrics_off : R.drawable.car_lyrics);
+        if (lines != null && !lines.isEmpty()) b.addCustomAction("do:again", "Sing that line again", R.drawable.car_again);
+        Boolean mix = SpotifyApi.shuffle;
+        int rep = SpotifyApi.repeat;
+        if (!modes().isEmpty()) {
+            b.addCustomAction("do:shuffle", mix ? "Shuffle off" : "Shuffle on", mix ? R.drawable.car_shuffle_on : R.drawable.car_shuffle);
+            b.addCustomAction(
+                    "do:repeat",
+                    rep == 0 ? "Repeat all" : rep == 1 ? "Repeat this song" : "Repeat off",
+                    rep == 0 ? R.drawable.car_repeat : rep == 1 ? R.drawable.car_repeat_on : R.drawable.car_repeat_one);
+        }
         return b.build();
+    }
+
+    // Shuffle and repeat, where Spotify plays and says how they stand; else "".
+    private String modes() {
+        CarSong s = song;
+        boolean known = s != null && likedKnown && !s.spotifyId().isEmpty() && SpotifyApi.shuffle != null && SpotifyApi.repeat >= 0;
+        return known ? SpotifyApi.shuffle + "/" + SpotifyApi.repeat : "";
+    }
+
+    // The line being sung from its start; just after that, the one before it.
+    private void again() {
+        CarSong s = song;
+        if (s == null || lines == null || lines.isEmpty()) return;
+        long p = s.now() - delay();
+        int i = -1;
+        while (i + 1 < lines.size() && lines.get(i + 1).t <= p) i++;
+        if (i > 0 && p - lines.get(i).t < 1500) i--;
+        if (i >= 0) cmd("seek", Math.max(0, lines.get(i).t + delay()));
     }
 
     private void fail(String text) {
@@ -457,11 +485,18 @@ public class CarService extends MediaBrowserService implements Runnable {
 
     // A row tapped in a list, or one of the player's own buttons.
     void picked(String id) {
-        if (id == null || !id.matches("(line|q):-?\\d{1,18}|(skip|play|do|set):.+")) return;
+        if (id == null || !id.matches("(line|q):-?\\d{1,18}|(skip|play|do|set|on):.+")) return;
         if (id.startsWith("line:")) cmd("seek", Math.max(0, Long.parseLong(id.substring(5)) + delay()));
         else if (id.startsWith("q:")) PlayerWatch.cmd("skipTo", Long.parseLong(id.substring(2)));
-        else if (id.startsWith("skip:") || id.startsWith("play:")) net.post(new CarOp(this, CarOp.PLAY, id, 0));
-        else if (id.equals("do:like") && likedKnown) {
+        else if (id.startsWith("skip:") || id.startsWith("play:") || id.startsWith("on:")) net.post(new CarOp(this, CarOp.PLAY, id, 0));
+        else if (id.equals("do:again")) again();
+        else if (id.equals("do:shuffle") && !modes().isEmpty()) {
+            SpotifyApi.shuffle = !SpotifyApi.shuffle; // shown now; the next answer corrects it
+            net.post(new CarOp(this, CarOp.CMD, "shuffle", SpotifyApi.shuffle ? 1 : 0));
+        } else if (id.equals("do:repeat") && !modes().isEmpty()) {
+            SpotifyApi.repeat = (SpotifyApi.repeat + 1) % 3;
+            net.post(new CarOp(this, CarOp.CMD, "repeat", SpotifyApi.repeat));
+        } else if (id.equals("do:like") && likedKnown) {
             liked = !liked;
             net.post(new CarOp(this, CarOp.LIKE, likedFor, liked ? 1 : 0));
         } else if (id.equals("do:line"))
@@ -530,6 +565,13 @@ public class CarService extends MediaBrowserService implements Runnable {
             else if (r.isEmpty() && SpotifyApi.signedIn(this)) r.add(note("Nothing in the queue", null));
             else if (r.isEmpty()) r.add(note("The queue isn't known", "Sign in to Spotify in LyricDock to see it. Only when parked."));
         } else if (SETTINGS.equals(parent)) settingRows(r);
+        else if (DEVICES.equals(parent)) {
+            CarOp o = new CarOp(this, CarOp.DEVICES, null, 0);
+            o.result = result;
+            result.detach();
+            net.post(o);
+            return;
+        }
         else if (LIBRARY.equals(parent) && SpotifyApi.signedIn(this)) {
             CarOp o = new CarOp(this, CarOp.LIBRARY, null, 0);
             r = rows(SpotifyApi.library(this)); // the last one at once; what is new follows
@@ -603,6 +645,8 @@ public class CarService extends MediaBrowserService implements Runnable {
         r.add(play("set:earlier", "Lyrics earlier", is, null, t));
         r.add(play("set:later", "Lyrics later", is, null, t));
         r.add(play("set:reset", "Reset timing", null, null, t));
+        if (SpotifyApi.signedIn(this))
+            r.add(row(DEVICES, "Play on another device", "This phone, a computer, a speaker", icon(R.drawable.car_device), "Spotify", MediaBrowser.MediaItem.FLAG_BROWSABLE));
     }
 
     // ---- on the network thread
@@ -699,6 +743,7 @@ public class CarService extends MediaBrowserService implements Runnable {
     void loadLiked(String id) {
         Http r = SpotifyApi.call(this, "GET", "/me/library/contains?uris=" + Uri.encode("spotify:track:" + id), null);
         if (r == null || r.status != 200 || !id.equals(likedFor)) return;
+        if (web == null) SpotifyApi.playing(this); // shuffle and repeat too: a player here doesn't say
         liked = r.text.contains("true");
         likedKnown = true;
         poke(false);
@@ -726,11 +771,35 @@ public class CarService extends MediaBrowserService implements Runnable {
         pollSoon();
     }
 
+    private void mode(Http r) {
+        if (SpotifyApi.ok(r)) return;
+        SpotifyApi.playing(this); // as it was
+        answer(r);
+    }
+
+    // Where Spotify can play: tapping one moves the music there.
+    List<MediaBrowser.MediaItem> devices() {
+        List<MediaBrowser.MediaItem> r = new ArrayList<MediaBrowser.MediaItem>();
+        JSONObject j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/me/player/devices", null));
+        JSONArray a = j == null ? null : j.optJSONArray("devices");
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null || o.isNull("id") || o.optBoolean("is_restricted")) continue;
+            r.add(play("on:" + o.optString("id"), o.optString("name"), o.optBoolean("is_active") ? "Playing here" : o.optString("type"), icon(R.drawable.car_device), null));
+        }
+        if (r.isEmpty())
+            r.add(a == null ? note("No answer from Spotify", "Try again in a moment") : note("No device found", "Open Spotify on it once"));
+        return r;
+    }
+
     void sendCmd(String c, long arg) {
         CarSong s = web;
         if ("play".equals(c)) answer(SpotifyApi.call(this, "PUT", "/me/player/play", null));
         else if ("pause".equals(c)) answer(SpotifyApi.call(this, "PUT", "/me/player/pause", null));
         else if ("next".equals(c)) answer(SpotifyApi.call(this, "POST", "/me/player/next", null));
+        else if ("shuffle".equals(c)) mode(SpotifyApi.call(this, "PUT", "/me/player/shuffle?state=" + (arg != 0), null));
+        else if ("repeat".equals(c))
+            mode(SpotifyApi.call(this, "PUT", "/me/player/repeat?state=" + (arg == 0 ? "off" : arg == 1 ? "context" : "track"), null));
         else if ("seek".equals(c)) answer(SpotifyApi.call(this, "PUT", "/me/player/seek?position_ms=" + Math.max(0, arg), null));
         else if ("prev".equals(c)) // late in a song: its start, like every player
         answer(
@@ -762,8 +831,19 @@ public class CarService extends MediaBrowserService implements Runnable {
             answer(r);
             return;
         }
+        if (id.startsWith("on:")) {
+            JSONObject to = new JSONObject().put("device_ids", new JSONArray().put(id.substring(3))).put("play", true);
+            answer(SpotifyApi.call(this, "PUT", "/me/player", to));
+            return;
+        }
         String uri = id.substring(5);
         JSONObject body = new JSONObject();
+        int from = uri.indexOf('@');
+        if (from > 0) { // a song, and the album it is played in: music goes on after it
+            body.put("context_uri", uri.substring(from + 1)).put("offset", new JSONObject().put("uri", uri.substring(0, from)));
+            answer(SpotifyApi.play(this, body));
+            return;
+        }
         if ("liked".equals(uri)) {
             JSONObject j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/me/tracks?limit=50", null));
             JSONArray a = j == null ? null : j.optJSONArray("items"), uris = new JSONArray();
@@ -822,6 +902,20 @@ public class CarService extends MediaBrowserService implements Runnable {
         libTries = 0;
         libAt = SystemClock.elapsedRealtime();
         JSONArray out = new JSONArray();
+        j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/me/player/recently-played?limit=20", null));
+        JSONArray rec = j == null ? null : j.optJSONArray("items");
+        java.util.HashSet<String> seen = new java.util.HashSet<String>();
+        for (int i = 0; rec != null && i < rec.length() && seen.size() < 6; i++) {
+            JSONObject x = rec.optJSONObject(i), t = x == null ? null : x.optJSONObject("track"), al = t == null ? null : t.optJSONObject("album");
+            if (al == null || !seen.add(t.optString("uri"))) continue;
+            out.put(
+                    new JSONObject()
+                            .put("id", "play:" + t.optString("uri") + "@" + al.optString("uri"))
+                            .put("t", t.optString("name"))
+                            .put("s", SpotifyApi.artists(t))
+                            .put("a", SpotifyApi.image(al.optJSONArray("images"), 100))
+                            .put("g", "Recently played"));
+        }
         out.put(new JSONObject().put("id", "play:liked").put("t", "Liked Songs").put("s", "The latest 50"));
         for (int i = 0; i < a.length(); i++) {
             JSONObject p = a.optJSONObject(i), o = p == null ? null : p.optJSONObject("owner");
@@ -832,6 +926,12 @@ public class CarService extends MediaBrowserService implements Runnable {
         for (int i = 0; a != null && i < a.length(); i++) {
             JSONObject p = a.optJSONObject(i), al = p == null ? null : p.optJSONObject("album");
             if (al != null) out.put(shelf(al, SpotifyApi.artists(al), "Your albums"));
+        }
+        j = SpotifyApi.json(SpotifyApi.call(this, "GET", "/me/shows?limit=20", null));
+        a = j == null ? null : j.optJSONArray("items");
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject p = a.optJSONObject(i), sh = p == null ? null : p.optJSONObject("show");
+            if (sh != null) out.put(shelf(sh, sh.optString("publisher"), "Your podcasts"));
         }
         String now = out.toString();
         if (!now.equals(had)) {

@@ -2494,6 +2494,8 @@
   };
   const cloud = (url, ms) => timed(url, ms, window.Account?.headers()); // the cover API answers signed-in apps only (account.js)
   const motion = (window.dockMotion = new Map()); // `${slot}:${song id}` -> playable URL, '' = none / looking (exposed for debugging)
+  // (on the slowest screens the covers stay still: a video is one more thing to draw)
+  const motionOn = () => S.motionArt && Lite.level() < 3;
   const lookupUrl = (t, slot, warm) => {
     const portrait = innerHeight > innerWidth,
       q = QUALITY[S.motionQuality] || 1;
@@ -2679,7 +2681,17 @@
     const w =
       warmed.get(k) ||
       (known ? { url: known, key: keyOf.get(k) || '', shape: tallOf.get(k) ? 'tall' : 'square' } : null);
-    if (!t?.id || !w || primed?.k === k || kept?.k === k || !S.motionArt || !S.motionWarm || document.hidden) return;
+    if (
+      !t?.id ||
+      !w ||
+      primed?.k === k ||
+      kept?.k === k ||
+      !motionOn() ||
+      !S.motionWarm ||
+      Lite.thrifty() ||
+      document.hidden
+    )
+      return;
     free(primed);
     const v = Object.assign(document.createElement('video'), {
       muted: true,
@@ -2704,7 +2716,7 @@
       art = $('art'),
       body = document.body,
       old = $('mv'),
-      on = S.motionArt && !body.classList.contains('night');
+      on = motionOn() && !body.classList.contains('night');
     if (old?.dataset.k === k) return; // already handed over (a swipe does it at landing, then swap() asks again)
     pend = { id, until: performance.now() + 3000 }; // motionTick waits until swap() makes this the song (it could undo the change)
     const ready = x => (x?.k === k && x.v.readyState >= 2 ? x : null),
@@ -2812,7 +2824,7 @@
       else return;
     }
     const k = `cover:${P.id}`,
-      on = S.motionArt && !document.body.classList.contains('night'),
+      on = motionOn() && !document.body.classList.contains('night'),
       want = on ? motion.get(k) : '';
     let v = $('mv');
     const live = !!want && !!v?.classList.contains('on') && v.dataset.src === want;
@@ -2873,10 +2885,10 @@
   }; // the old song's video leaves with its cover
   function motionLoop() {
     if (document.hidden) return motionTick();
-    const cover = S.motionArt || S.bg === 'motionblur';
+    const cover = motionOn() || S.bg === 'motionblur';
     if (cover) motionFor(P.cur, 'cover');
     if (S.bg === 'motion') motionFor(P.cur, 'bg');
-    if (S.motionWarm && performance.now() - (P.curAt || 0) > 3000)
+    if (S.motionWarm && !Lite.thrifty() && performance.now() - (P.curAt || 0) > 3000)
       for (const t of [P.next, P.next2]) {
         // the next two, once the current one has started
         if (cover) warm(t, 'cover');
@@ -2901,7 +2913,7 @@
   // (the new song's video is looked up now, not on the next tick: a second sooner)
   window.afterSwap = m => {
     P.curAt = performance.now();
-    if (!document.hidden && (S.motionArt || S.bg === 'motionblur')) motionFor(P.cur, 'cover');
+    if (!document.hidden && (motionOn() || S.bg === 'motionblur')) motionFor(P.cur, 'cover');
     swapAt(m);
   };
 
@@ -3015,7 +3027,7 @@
         `${detail ? `&x=${encodeURIComponent(String(detail).slice(0, 300))}` : ''}${who()}${env()}`,
       15000,
     ).catch(() => {});
-  const ping = () => window.cloudPing();
+  const ping = () => document.hidden || window.cloudPing();
   if (!window.LYRICDOCK_MINI) {
     setTimeout(ping, 5000);
     setInterval(ping, 10 * 60000);

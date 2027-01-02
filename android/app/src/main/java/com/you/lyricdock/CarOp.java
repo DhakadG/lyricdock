@@ -7,7 +7,7 @@ import java.util.List;
 
 // Small jobs of CarService, on its main or its network thread (no inner / anonymous classes - see DockServer).
 final class CarOp implements Runnable {
-    static final int TOKEN = 1, POLL = 2, QUEUE = 3, LIKED = 4, LIKE = 5, ART = 6, CMD = 7, PLAY = 8, SEARCH = 9, LIBRARY = 10, FRONT = 11, STOP = 12;
+    static final int TOKEN = 1, POLL = 2, QUEUE = 3, LIKED = 4, LIKE = 5, ART = 6, CMD = 7, PLAY = 8, SEARCH = 9, LIBRARY = 10, FRONT = 11, STOP = 12, DEVICES = 13;
     private final CarService c;
     private final int op;
     private final String s;
@@ -35,8 +35,8 @@ final class CarOp implements Runnable {
             else if (op == SEARCH) c.sendSearch(s);
             else if (op == FRONT) c.front();
             else if (op == STOP) c.stopSelf();
-            else if (op == LIBRARY) {
-                List<MediaBrowser.MediaItem> l = c.library();
+            else if (op == LIBRARY || op == DEVICES) {
+                List<MediaBrowser.MediaItem> l = op == LIBRARY ? c.library() : c.devices();
                 if (result != null) result.sendResult(l);
                 result = null;
             }

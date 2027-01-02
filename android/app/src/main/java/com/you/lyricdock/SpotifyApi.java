@@ -243,11 +243,20 @@ final class SpotifyApi {
         return best;
     }
 
+    // As last heard from the account; null / -1: not known. repeat: 0 off, 1 the list, 2 the song.
+    static volatile Boolean shuffle;
+    static volatile int repeat = -1;
+
     // What the account plays now; null = nothing, or no answer.
     static CarSong playing(Context c) {
         long t0 = SystemClock.elapsedRealtime();
         JSONObject s = json(call(c, "GET", "/me/player", null));
         JSONObject it = s == null ? null : s.optJSONObject("item");
+        if (s != null && s.has("shuffle_state")) {
+            shuffle = s.optBoolean("shuffle_state");
+            String r = s.optString("repeat_state");
+            repeat = "track".equals(r) ? 2 : "context".equals(r) ? 1 : 0;
+        }
         if (it == null || !"track".equals(it.optString("type"))) return null;
         CarSong g = new CarSong();
         JSONObject al = it.optJSONObject("album");

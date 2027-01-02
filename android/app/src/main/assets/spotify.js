@@ -570,8 +570,8 @@ const Web = (() => {
     const set = new Set(uris.filter((u, i) => r.json[i]));
     return items.map(x => ({ ...x, liked: set.has(x.uri) || x.liked }));
   }
-  // Browse a playlist / album / artist / Liked Songs (Web API). Spotify limits playlist items for new developer
-  // apps to playlists you own or follow.
+  // Browse a playlist / album / artist / Liked Songs (Web API). Since December 2026 Spotify
+  // opens other people's playlists to small developer apps again; some of its own still refuse.
   const NO_ANSWER = "Spotify didn't answer. Check the connection and try again.";
   // Sign-ins from before a permission was asked for don't have it: only signing in again gets it.
   const AGAIN =
