@@ -20,12 +20,12 @@ const Flip = (() => {
   const S = () => Settings.S;
   const DIGITS = '0123456789';
   // Two themes: dark cards with light numerals (fc-*) and light cards with dark numerals (fc-light-*). Automatic:
-  // light by day, dark during the night-mode hours (Settings -> Night), whether or not night mode itself is on.
+  // light by day, dark during the night-mode hours (Settings -> Screen -> Night mode), whether or not night mode itself is on.
   const nightNow = () => {
     const h = new Date().getHours(),
       a = S().nightFrom ?? 22,
       b = S().nightTo ?? 7;
-    return a < b ? h >= a && h < b : h >= a || h < b;
+    return a <= b ? h >= a && h < b : h >= a || h < b; // (the same hour: never, as night mode has it)
   };
   const theme = () =>
     S().clockTheme === 'auto' ? (nightNow() ? 'dark' : 'light') : S().clockTheme === 'light' ? 'light' : 'dark';
@@ -192,7 +192,8 @@ const Flip = (() => {
   // ---- sound: noise bursts through filters, synthesised on demand (no audio files to ship)
   let ac = null,
     noise = null,
-    out = null;
+    out = null,
+    restT = 0;
   function audio() {
     if (!ac) {
       try {
@@ -217,6 +218,8 @@ const Flip = (() => {
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     }
     if (ac.state === 'suspended') ac.resume().catch(() => {});
+    clearTimeout(restT); // an open audio output keeps the phone's sound hardware awake: let it rest between flips
+    restT = setTimeout(() => ac.suspend?.().catch(() => {}), 4000);
     return ac;
   }
   function burst({ type, f0, f1 = f0, q = 1, vol, attack = 0.002, len, at = 0 }) {
@@ -516,7 +519,8 @@ const Flip = (() => {
       ? document.body.classList.contains('clock')
       : document.body.classList.contains('layout-clocksplit'));
   // busy: entering or leaving - one owner per card, so a tick never starts a competing flip on the same cards.
-  let busy = false;
+  let busy = false,
+    owner = 0; // who set busy last: an entry cut short by a newer one must not clear it for that one
   // 4x a second: flip whatever changed (flips land on the second, not up to 1s late). Nothing while hidden.
   // A colour change (the setting, a long press, or Automatic at the night-mode hours): every card flips over, left to
   // right, from the old colour to the new one - the digits stay. Off screen or mid-animation it just rebuilds.
@@ -532,6 +536,7 @@ const Flip = (() => {
       anims = [];
     painted = t;
     busy = true;
+    const my = ++owner;
     warm();
     root.classList.toggle('fc-light', t === 'light');
     groups
@@ -542,6 +547,7 @@ const Flip = (() => {
         sound(hit.fall, hit.land, 0.7);
       });
     settled(anims).then(() => {
+      if (my !== owner) return;
       busy = false;
       lastKey = '';
     });
@@ -632,6 +638,7 @@ const Flip = (() => {
     if (shown && root.querySelector('.fc-wrap')) return Promise.resolve();
     shown = true;
     busy = true;
+    const my = ++owner;
     secs = S().clockSeconds;
     const how = intro(),
       v = parts();
@@ -639,6 +646,7 @@ const Flip = (() => {
     lastKey = keyOf(v);
     announce(v);
     const done = () => {
+      if (my !== owner) return;
       busy = false;
       lastKey = '';
     }; // lastKey '' = catch up on a second that passed meanwhile
@@ -673,9 +681,10 @@ const Flip = (() => {
     if (!root || !shown) return Promise.resolve();
     shown = false;
     busy = true;
-    const how = intro(),
+    const my = ++owner,
+      how = intro(),
       done = () => {
-        busy = false;
+        if (my === owner) busy = false;
       };
     if (how === 'none') {
       done();
@@ -709,9 +718,10 @@ const Flip = (() => {
     ro?.observe(root);
     shown = false;
   }
-  // Screen readers: the time as text, updated only when the minute changes.
+  // Screen readers: the time as text, there to be read when asked for (role timer: a clock that speaks up every minute is
+  // a nuisance).
   const live = Object.assign(document.createElement('span'), { className: 'sr-only' });
-  live.setAttribute('aria-live', 'polite');
+  live.setAttribute('role', 'timer');
   document.body.append(live);
   function announce(v) {
     live.textContent = `${v.h.trim()}:${v.m}${v.ampm ? ' ' + v.ampm : ''}`;
@@ -735,7 +745,7 @@ const Flip = (() => {
     return null;
   }
   if (!ro) addEventListener('resize', layout);
-  setInterval(tick, 250);
+  setInterval(() => document.hidden || tick(), 250);
   return {
     show,
     hide,

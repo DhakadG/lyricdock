@@ -115,7 +115,7 @@ browser hides its local addresses behind random `.local` names.
   - **Firefox:** no API for either, so the option is hidden.
 - **Keyboard** (computers): Space play/pause, ←/→ previous/next, ↑/↓ Spotify's volume, F full screen. The mouse wheel
   scrolls the lyrics.
-- **System media controls** (_Settings → Screen → System media controls_, on by default): the song goes into Media
+- **System media controls** (_Settings → Notifications → System media controls_, on by default): the song goes into Media
   Session, so the OS media overlay and the keyboard's play / next / previous keys control Spotify. A browser shows a
   page's Media Session only while it plays audio, so a 10 s loop of -67 dBFS noise plays along (`shim.js` `media`,
   the phone's media-notification path): inaudible, but not digital silence, which browsers treat as not playing (and
@@ -158,7 +158,8 @@ browser hides its local addresses behind random `.local` names.
 - **The new service worker** installs in the background and is applied right away when "Update automatically" is on.
   Otherwise a notice points to Settings → Updates.
 - **Open tabs** check for a new version every 30 min.
-- **Deploy by hand:** `./scripts/build-web.ps1 -Deploy`.
+- **Deploy by hand:** `./scripts/build-web.ps1 -Deploy`. The sign-in Worker (`auth/`) has to be deployed once before it:
+  see docs/sso-rollout.md, section 4.
 
 ## Anonymous analytics
 

@@ -12,12 +12,12 @@ class MediaCb extends MediaSession.Callback {
 
     @Override
     public void onPlay() {
-        app.mediaCmd("toggle");
+        app.mediaCmd("play");
     }
 
     @Override
     public void onPause() {
-        app.mediaCmd("toggle");
+        app.mediaCmd("pause");
     }
 
     @Override
@@ -28,5 +28,10 @@ class MediaCb extends MediaSession.Callback {
     @Override
     public void onSkipToPrevious() {
         app.mediaCmd("prev");
+    }
+
+    @Override
+    public void onSeekTo(long pos) {
+        app.mediaSeek(pos);
     }
 }

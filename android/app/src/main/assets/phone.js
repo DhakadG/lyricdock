@@ -6,18 +6,23 @@
 // title and an artist must match, the length within 5 s, and a live / remix / acoustic... version never stands in for
 // the studio one (no lyrics beat the wrong song's). Weights 55/30/15 title/artist/length, after SpotMatch.
 const Match = (() => {
-  const norm = s =>
-    String(s || '')
+  const words = s => s.replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+  const norm = s => {
+    const all = String(s || '')
       .toLowerCase()
-      .normalize('NFKC')
-      .replace(/\s*[([][^)\]]*[)\]]/g, '')
-      .replace(/\s+-\s+.*$/, '')
-      .replace(/\s(feat|ft|with)\.?\s.*$/, '')
-      .replace(/[^\p{L}\p{N}]+/gu, ' ')
-      .trim();
+      .normalize('NFKC');
+    return (
+      words(
+        all
+          .replace(/\s*[([][^)\]]*[)\]]/g, ' ')
+          .replace(/\s+-\s+.*$/, '')
+          .replace(/\s(feat|ft)\.?\s.*$/, ''),
+      ) || words(all) // all of it in brackets
+    );
+  };
   const artists = s =>
     String(s || '')
-      .split(/[、/&,;，]|\sx\s|\sand\s|\sfeat\.?\s|\sft\.?\s/i)
+      .split(/[、/&+,;，]|\sx\s|\sand\s|\swith\s|\sfeat\.?\s|\sft\.?\s/i)
       .map(norm)
       .filter(Boolean);
   const VERSION =
@@ -48,36 +53,51 @@ const Match = (() => {
     if (!t || !ar || d < 0 || vw.size !== vc.size || [...vw].some(v => !vc.has(v))) return 0;
     return 0.55 * t + 0.3 * ar + 0.15 * d;
   }
+  // The same song by name alone (Lrclib's search, spotify.js): the title, and an artist in common. Written in another
+  // script ("夜に駆ける" / "Yoru ni Kakeru") nothing can be compared: then it passes, and the length decides.
+  const latin = s => /\p{Script=Latin}/u.test(s);
+  const plain = s => s.normalize('NFD').replace(/\p{Script=Latin}\p{M}+/gu, c => c[0]); // Beyoncé / Beyonce
+  const alike = (a, b, same) => !a || !b || latin(a) !== latin(b) || same(plain(a), plain(b));
+  const same = (want, c) =>
+    alike(norm(want.title), norm(c.title), (a, b) => a === b || a.startsWith(b + ' ') || b.startsWith(a + ' ')) &&
+    alike(artists(want.artist).join(' '), artists(c.artist).join(' '), (a, b) => {
+      const B = new Set(b.split(' '));
+      return a === b || a.split(' ').some(w => B.has(w) && !/^(the|and|of|a|de|la|dj|mc)$/.test(w));
+    });
+  // null = nobody answered (offline, refused), [] = no such song.
   async function candidates(q) {
     const own = await window.Web?.search(q).catch(() => null);
     if (own) return own;
-    if (!(window.LYRICDOCK_WEB || window.Account?.user())) return [];
+    if (!(window.LYRICDOCK_WEB || window.Account?.user())) return null;
     return fetch('https://app.lyricdock.losthusky.qzz.io/lyrics/spotify?' + new URLSearchParams({ q }), {
       headers: { Accept: 'application/json', ...(window.Account?.headers() ?? {}) },
     })
-      .then(r => (r.ok ? r.json() : []))
-      .catch(() => []);
+      .then(r => (r.ok ? r.json() : null))
+      .catch(() => null);
   }
   const seen = new Map(); // title|artist|length -> Promise<id|null>
   function find(t) {
     const k = `${t.title}|${t.artist}|${Math.round((t.dur || 0) / 2000)}`;
     if (!seen.has(k)) {
       const a1 = artists(t.artist)[0] ?? '';
+      let missed = false;
+      const ask = async q => (await candidates(q)) ?? ((missed = true), []);
       seen.set(
         k,
         (async () => {
           // An ISRC (Shazam gives one, listen.js) names the recording itself: its first hit is the one.
           if (t.isrc) {
-            const hit = (await candidates(`isrc:${t.isrc}`))[0];
+            const hit = (await ask(`isrc:${t.isrc}`))[0];
             if (hit) return hit;
           }
           for (const q of [`track:"${norm(t.title)}" artist:"${a1}"`, `${t.title} ${a1}`]) {
-            const best = (await candidates(q))
+            const best = (await ask(q))
               .map(c => [score(t, c), c])
               .filter(([s]) => s >= 0.7)
               .sort((x, y) => y[0] - x[0])[0];
             if (best) return best[1];
           }
+          if (missed) seen.delete(k); // no connection: look again the next time the song comes round
           return null;
         })(),
       );
@@ -85,7 +105,7 @@ const Match = (() => {
     }
     return seen.get(k);
   }
-  return { find, score };
+  return { find, score, same };
 })();
 
 function Named() {
@@ -158,7 +178,17 @@ const Phone = (() => {
     available: () => !window.LYRICDOCK_WEB && typeof window.Dock?.phoneAccess === 'function',
     allowed: () => !!call('phoneAccess'),
     openAccess: () => call('openPhoneAccess'),
-    control: (c, arg) => call('phoneCmd', c, +arg || 0),
+    // (queue ids are 64-bit: they stay text, a number would round them)
+    control: (c, arg) => (c === 'skipTo' ? call('phoneSkip', String(arg)) : call('phoneCmd', c, +arg || 0)),
+    // What the player says comes next: {now, items} (no items: this is the last), or null when it doesn't share its queue.
+    queue: () => {
+      try {
+        const q = JSON.parse(call('phoneQueue') || 'null');
+        return Array.isArray(q?.items) ? q : null;
+      } catch (e) {
+        return null;
+      }
+    },
     app: n.app,
     onMessage: f => {
       n.onMessage(f);

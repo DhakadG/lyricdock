@@ -13,9 +13,15 @@
 // The phone always listens on LyricDock's ntfy AND the chosen relay, so a mismatch between the two ends can't strand it.
 // Not ntfy.sh: topic names are hashes of the pairing code, and a third party that logs them could brute-force the code.
 const Rtc = (() => {
+  // "192.168.1.20/k7m2p9x4qa": the helper's address, and the code it asks for before it tells what plays (pc.js).
+  const helperAt = s => {
+    const m = /^(\d+\.\d+\.\d+\.\d+)(?:\/(\w{6,40}))?$/.exec(String(s || '').trim());
+    return m && { ip: m[1], code: m[2] || '' };
+  };
   if (window.LYRICDOCK_MINI)
     return {
       code: '',
+      helperAt,
       send() {},
       watchAccount() {},
       onAsk() {},
@@ -34,7 +40,8 @@ const Rtc = (() => {
   const SS = () => (typeof Settings !== 'undefined' ? Settings.S : {});
   const relay = () => {
     const S = SS();
-    if (S.relay === 'helper' && /^\d+\.\d+\.\d+\.\d+$/.test(S.relayUrl || '')) return `http://${S.relayUrl}:8977`;
+    const h = S.relay === 'helper' && helperAt(S.relayUrl);
+    if (h) return `http://${h.ip}:8977`;
     if (S.relay === 'custom' && /^https?:\/\/\S+$/.test(S.relayUrl || '')) return S.relayUrl.replace(/\/+$/, '');
     return null; // 'ntfy' (the default): LyricDock's own server only
   };
@@ -44,8 +51,8 @@ const Rtc = (() => {
   // working with the internet down or the cloud relays unreachable. Not from the https web app: browsers block plain
   // http/ws to LAN addresses there (mixed content), so it uses the TURN relay below instead.
   const helper = () => {
-    const ip = localStorage.getItem('dock:helper');
-    return location.protocol !== 'https:' && /^\d+\.\d+\.\d+\.\d+$/.test(ip || '') ? `http://${ip}:8977` : null;
+    const h = helperAt(localStorage.getItem('dock:helper'));
+    return location.protocol !== 'https:' && h ? `http://${h.ip}:8977` : null;
   };
   // Fallback order for connection setup: all are used at once (the phone listens on every one), so any one is enough.
   const relays = () => [...new Set([LDR, relay(), helper()].filter(Boolean))];
@@ -262,18 +269,23 @@ const Rtc = (() => {
     try {
       pc?.close();
     } catch (e) {}
-    pc = new RTCPeerConnection(ice());
-    pc.ondatachannel = e => wire(e.channel);
-    pc.onconnectionstatechange = () => {
-      const s = pc?.connectionState || 'closed';
+    const p = (pc = new RTCPeerConnection(ice())); // (a newer offer may replace pc while this one is still being answered)
+    p.ondatachannel = e => p === pc && wire(e.channel);
+    p.onconnectionstatechange = () => {
+      if (p !== pc) return;
+      const s = p.connectionState || 'closed';
       if (s !== status && ['connected', 'failed', 'disconnected'].includes(s))
         note({ connected: 'Connected', failed: 'Connection failed', disconnected: 'Connection lost' }[s]);
       status = s;
     };
-    await pc.setRemoteDescription(m.sdp);
-    await pc.setLocalDescription(await pc.createAnswer());
-    await gathered(pc);
-    post(r, topic, await seal({ t: 'answer', id: m.id, sdp: onlyPath(pc.localDescription) }));
+    try {
+      await p.setRemoteDescription(m.sdp);
+      await p.setLocalDescription(await p.createAnswer());
+      await gathered(p);
+    } catch (e) {
+      return; // replaced, or an offer this browser can't read: the computer dials again
+    }
+    if (p === pc) post(r, topic, await seal({ t: 'answer', id: m.id, sdp: onlyPath(p.localDescription) }));
   }
 
   // ---- data channel, with chunking (SCTP messages are capped; raw lyrics can be big)
@@ -290,6 +302,7 @@ const Rtc = (() => {
       }
       if (m._c) {
         const p = parts.get(m._c) ?? [];
+        if (!p.length && parts.size > 7) parts.delete(parts.keys().next().value); // a message the link lost half of
         p[m.i] = m.d;
         parts.set(m._c, p);
         if (p.filter(x => x !== undefined).length < m.n) return;
@@ -304,7 +317,7 @@ const Rtc = (() => {
       if (m.type === 'hello')
         try {
           // the desktop's helper (or none any more)
-          if (/^\d+\.\d+\.\d+\.\d+$/.test(m.helper || '')) localStorage.setItem('dock:helper', m.helper);
+          if (helperAt(m.helper)) localStorage.setItem('dock:helper', m.helper);
           else if (m.helper === null) localStorage.removeItem('dock:helper');
         } catch (x) {}
       onMsg(m);
@@ -464,7 +477,7 @@ const Rtc = (() => {
       path = null;
     }
   }
-  setInterval(refreshPath, 5000);
+  setInterval(() => document.hidden || refreshPath(), 5000);
 
   let lastRelays = '';
   init().then(refreshLobbies);
@@ -480,6 +493,7 @@ const Rtc = (() => {
   lastRelays = relays().join();
   return {
     code: pretty,
+    helperAt,
     send,
     watchAccount: u => {
       if (u && u !== uid) {

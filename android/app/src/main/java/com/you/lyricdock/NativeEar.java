@@ -23,6 +23,10 @@ class NativeEar implements Runnable {
     private volatile boolean stop;
     private AudioRecord rec;
 
+    static synchronized boolean running() {
+        return on != null;
+    }
+
     // which: "phone" (built-in, default) or "headset" (wired / USB). A Bluetooth headset's mic is never used: it would
     // switch the earbuds to their call mode and cut the music in them.
     static synchronized boolean start(Context c, String which) {

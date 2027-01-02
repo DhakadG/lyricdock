@@ -7,6 +7,8 @@
   "workers_dev": false,
   "routes": [{ "pattern": "ntfy.losthusky.qzz.io", "custom_domain": true }],
   "durable_objects": { "bindings": [{ "name": "TOPIC", "class_name": "Topic" }] },
+  // Publishing without the owner token, per address (src/index.js).
+  "ratelimits": [{ "name": "PUBLISH_LIMIT", "namespace_id": "1201", "simple": { "limit": 240, "period": 60 } }],
   // v1 ran the official ntfy server in a Cloudflare Container (class Ntfy). It billed around the clock, so v2 deletes it
   // for the per-topic relay. The container application itself is removed with: npx wrangler containers delete <id>
   "migrations": [

@@ -8,6 +8,7 @@
 // 90 days and renews itself while the app is used, so a dock in daily use never asks again.
 const Account = (() => {
   const AUTH = 'https://auth.lyricdock.losthusky.qzz.io',
+    SITE = 'https://lyricdock.losthusky.qzz.io',
     KEY = 'dock:account',
     PENDING = 'dock:ssoPending',
     BOUNCE = 'dock:ssoBounce';
@@ -26,6 +27,7 @@ const Account = (() => {
   const save = a => {
     acc = a;
     store(KEY, a && JSON.stringify(a));
+    window.Web?.share();
   };
   // The miniplayer (web/public/mini.js) opens only from a signed-in screen: it uses that screen's token and never asks.
   if (window.LYRICDOCK_MINI)
@@ -57,10 +59,14 @@ const Account = (() => {
 <p>One step with your Google account${web ? '' : " in your phone's browser"}. LyricDock only gets your name, email and picture.</p>
 <button class="si-go">${GOOGLE}<span>Sign in with Google</span></button><div class="si-msg" role="status"></div>
 <button class="si-alt" hidden>Use another account</button>
-<p class="si-f">lyricdock.losthusky.qzz.io/privacy · /terms</p></div>`;
+<p class="si-f"><a href="${SITE}/privacy" target="_blank" rel="noopener">Privacy</a> · <a href="${SITE}/terms" target="_blank" rel="noopener">Terms</a></p></div>`;
+      gate.setAttribute('role', 'dialog');
+      gate.setAttribute('aria-modal', 'true');
+      gate.setAttribute('aria-label', 'Sign in to LyricDock');
       gate.querySelector('.si-go').onclick = () => signIn();
       gate.querySelector('.si-alt').onclick = () => signIn(true);
       document.body.append(gate);
+      gate.querySelector('.si-go').focus({ preventScroll: true }); // a screen reader or keyboard starts here, not behind it
     }
     const m = gate.querySelector('.si-msg');
     m.className = `si-msg ${kind}`;
@@ -161,12 +167,37 @@ const Account = (() => {
     }
   }
 
-  function signOut() {
+  // Ends the sign-in at LyricDock too, so a copy of it is worth nothing. all: every phone, browser and tablet of the account.
+  const end = all =>
+    fetch(`${AUTH}/out`, {
+      method: 'POST',
+      body: new URLSearchParams({ token: acc.token, ...(all ? { all: '1' } : {}) }),
+    })
+      .then(r => r.ok || r.status === 401)
+      .catch(() => false);
+  async function signOut(all) {
+    if (all === true) {
+      if (!valid() || !(await end(true)))
+        return window.notice?.("Couldn't reach LyricDock. Nothing was signed out", 4000);
+    } else if (!web && valid()) end(false); // (the web's sign-out page does it itself)
     save(null);
     if (web) return location.assign(`${AUTH}/logout?rd=${encodeURIComponent(`${AUTH}/`)}`);
     if (typeof Settings === 'object') Settings.close();
-    show('Signed out.');
+    show(all === true ? 'Signed out on every screen.' : 'Signed out.');
   }
+
+  // The app is no browser: a link out opens in the phone's own (MainActivity.openPage allows the few we link to).
+  if (!web)
+    document.addEventListener(
+      'click',
+      e => {
+        const a = e.target.closest?.('a[target=_blank]');
+        if (!a) return;
+        e.preventDefault();
+        if (!window.Dock?.openPage?.(a.href)) window.notice?.(`Open ${a.host} in a browser`, 5000);
+      },
+      true,
+    );
 
   if (!web && !valid()) show(acc ? 'Your sign-in ended. Sign in again.' : ''); // no flash of the app first
   check();

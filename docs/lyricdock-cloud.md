@@ -158,12 +158,12 @@ All endpoints are `GET` with open CORS.
 - `artist` and `album` are required. For `"A, B"` the first artist is used.
 - Optional `d` (device id) and `v` (app version) only feed the dashboard.
 
-| Endpoint     | Extra params                                        | Returns                                                                                                                                                |
-| ------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/v1/cover`  | `px`, `hevc=1`, `shape=square\|tall`, `q=max`       | `{ album, still, poster, colors, video, variant }`. `still` = real cover (up to px), `poster` = video's first frame. 404 when Apple has no such album. |
-| `/v1/ping`   | `px`, `hevc`                                        | `{ ok }`: heartbeat for "active devices"                                                                                                               |
-| `/v1/health` |                                                     | `{ ok }`                                                                                                                                               |
-| `/v1/sync`   | `GET` / `PUT { v, data }`, Bearer app token, no `d` | the account's synced settings `{ v, data }` (`sync.js`). KV `sync:<Google sub>`, AES-GCM with the `SYNC_KEY` secret, 64 KB max                         |
+| Endpoint     | Extra params                                              | Returns                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------ | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/v1/cover`  | `px`, `hevc=1`, `shape=square\|tall`, `q=max`             | `{ album, still, poster, colors, video, variant }`. `still` = real cover (up to px), `poster` = video's first frame. 404 when Apple has no such album.                                                                                                                                                                                                                     |
+| `/v1/ping`   | `px`, `hevc`                                              | `{ ok }`: heartbeat for "active devices"                                                                                                                                                                                                                                                                                                                                   |
+| `/v1/health` |                                                           | `{ ok }`                                                                                                                                                                                                                                                                                                                                                                   |
+| `/v1/sync`   | `GET` / `PUT { base, v, data }`, Bearer app token, no `d` | the account's synced settings `{ v, data }` (`sync.js`). `base` is the version the screen last saw: if another screen saved since, the answer is `409` with the newer copy and nothing is overwritten. Durable Object `SyncBox` `sync:<Google sub>` (one writer at a time; a copy from before it is read from KV and moved), AES-GCM with the `SYNC_KEY` secret, 64 KB max |
 
 ## Storage layout
 
@@ -225,9 +225,9 @@ Run from `cloud/`:
 
 | Task             | Command                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------- |
-| Deploy           | `npx wrangler deploy`                                                                             |
+| Deploy           | `npx wrangler deploy` (the first time after 1.8.40: `auth/` before it, see docs/sso-rollout.md)   |
 | Live logs        | `npx wrangler tail`                                                                               |
-| Tests            | `node ../tests/cloud.test.mjs`                                                                    |
+| Tests            | `node ../tests/cloud.test.mjs`, `node ../tests/sync-server.test.mjs`                              |
 | Look at a record | `npx wrangler kv key get --namespace-id f93a89cd48b744afab7b6f3d7e226377 --remote "a:<album id>"` |
 | Roll back        | `npx wrangler rollback`                                                                           |
 

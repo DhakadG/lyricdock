@@ -30,6 +30,7 @@ class Updater implements Runnable {
             "https://api.github.com/repos/DhakadG/lyricdock/releases?per_page=1"; // includes
                                                                                   // pre-releases
     static volatile boolean beta;
+    private static boolean busy; // one at a time: the start check, the ping and "Check now" can meet
     private final MainActivity app;
     private final boolean install;
 
@@ -40,7 +41,30 @@ class Updater implements Runnable {
 
     @Override
     public void run() {
+        synchronized (Updater.class) {
+            if (busy) return;
+            busy = true;
+        }
+        File f = new File(app.getCacheDir(), "update.apk");
         try {
+            update(f);
+        } catch (Exception e) {
+            report("error", String.valueOf(e.getMessage()));
+        } finally {
+            f.delete(); // Android has its own copy by now
+            synchronized (Updater.class) {
+                busy = false;
+            }
+        }
+    }
+
+    // InstallReceiver: Android didn't install it after all.
+    static void failed(String why) {
+        MainActivity a = MainActivity.current;
+        if (a != null) new Updater(a, false).report("error", why);
+    }
+
+    private void update(File f) throws Exception {
             String cur =
                     app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName;
             JSONObject rel =
@@ -59,9 +83,8 @@ class Updater implements Runnable {
             }
             report("available", tag);
             if (!install) return;
-            File f = new File(app.getCacheDir(), "update.apk");
             try (OutputStream o = new FileOutputStream(f)) {
-                o.write(get(apk));
+                get(apk, o); // straight to the file: 15 MB in memory is a lot on an old phone
             }
             PackageInstaller pi = app.getPackageManager().getPackageInstaller();
             PackageInstaller.SessionParams p =
@@ -69,6 +92,7 @@ class Updater implements Runnable {
                             PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             p.setAppPackageName(app.getPackageName());
             int id = pi.createSession(p);
+            boolean sent = false;
             try (PackageInstaller.Session s = pi.openSession(id)) {
                 try (InputStream in = new FileInputStream(f);
                         OutputStream out = s.openWrite("lyricdock.apk", 0, f.length())) {
@@ -83,35 +107,44 @@ class Updater implements Runnable {
                         PendingIntent.getBroadcast(
                                         app, id, new Intent(app, InstallReceiver.class), flags)
                                 .getIntentSender());
+                sent = true;
+            } finally {
+                if (!sent) pi.abandonSession(id); // else Android keeps the half-written copy on the phone
             }
             report("installing", tag);
-        } catch (Exception e) {
-            report("error", String.valueOf(e.getMessage()));
-        }
     }
 
     static boolean newer(String a, String b) {
         String[] x = a.split("\\."), y = b.split("\\.");
         for (int i = 0; i < 3; i++) {
-            int p = i < x.length ? Integer.parseInt(x[i].replaceAll("\\D", "")) : 0,
-                    q = i < y.length ? Integer.parseInt(y[i].replaceAll("\\D", "")) : 0;
+            int p = i < x.length ? num(x[i]) : 0,
+                    q = i < y.length ? num(y[i]) : 0;
             if (p != q) return p > q;
         }
         return false;
     }
 
+    private static int num(String s) {
+        String d = s.replaceAll("\\D", "");
+        return d.isEmpty() || d.length() > 8 ? 0 : Integer.parseInt(d);
+    }
+
     private static byte[] get(String url) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        get(url, out);
+        return out.toByteArray();
+    }
+
+    private static void get(String url, OutputStream out) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(8000);
         c.setReadTimeout(30000);
         c.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream");
         c.setInstanceFollowRedirects(true);
         if (c.getResponseCode() >= 400) throw new Exception("HTTP " + c.getResponseCode());
-        try (InputStream in = c.getInputStream();
-                ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+        try (InputStream in = c.getInputStream()) {
             byte[] buf = new byte[65536];
             for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
-            return out.toByteArray();
         }
     }
 

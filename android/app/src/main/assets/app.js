@@ -68,7 +68,8 @@ const outKey = () =>
         : P.source === 'listen'
           ? 'Listening'
           : 'Spotify on the computer';
-setInterval(() => (P.out = outKey()), 1000); // (a native call: not every frame)
+// (a native call: not every frame, and less often while nobody looks)
+setInterval(() => (document.hidden && Date.now() % 5000 > 1000) || (P.out = outKey()), 1000);
 const delay = () => S.offset + ((P.out && S.outDelay?.[P.out]) || 0);
 const now = () => pos() - delay();
 // To the desktop bridge over whichever link is up: the adb WebSocket (native) and/or the WebRTC channel (rtc.js).
@@ -84,6 +85,8 @@ const send = o => {
 const sleep = t => new Promise(r => setTimeout(r, t));
 
 // ---- art cache: covers are decoded before they're shown, so animations never reveal a half-loaded image
+// Covers kept decoded (1.6 MB each): the song's, its neighbours' and a few before.
+const COVERS = window.LYRICDOCK_WEB ? 12 : 6;
 const arts = new Map(),
   pre = new Map(),
   ready = new Map(); // ready: url -> decoded image, readable synchronously
@@ -98,16 +101,79 @@ function art(url) {
       im.decode().then(
         () => {
           ready.set(url, im);
-          if (ready.size > 12) ready.delete(ready.keys().next().value);
+          if (ready.size > COVERS) ready.delete(ready.keys().next().value);
           return im;
         },
-        () => null,
+        () => {
+          arts.delete(url); // offline for a moment: the next ask tries again
+          return null;
+        },
       ),
     );
-    if (arts.size > 12) arts.delete(arts.keys().next().value);
+    if (arts.size > COVERS) arts.delete(arts.keys().next().value);
   }
   return arts.get(url);
 }
+
+// ---- Settings -> Performance -> Adapt to this device. What costs most on screen is the moving background, and the glass
+// that blurs it once more. A screen that can't keep up gets less of both, step by step, and only while that helps (a phone
+// saving power holds every page at 30 frames a second). Kept for the next start; a better one is tried again after a week.
+const Lite = (() => {
+  const KEY = 'dock:lite',
+    FPS = [1e3, 30, 24, 15],
+    RES = [1, 1, 0.75, 0.6],
+    base = window.LYRICDOCK_WEB ? 0 : 1; // on a phone 30 a second from the start: it moves too slowly to tell
+  let level = base,
+    held = false,
+    slow = 0,
+    before = 0,
+    ds = [];
+  try {
+    const k = JSON.parse(localStorage.getItem(KEY));
+    if (k?.l >= 0 && k.l < FPS.length) level = Math.max(base, Date.now() - k.at > 7 * 864e5 ? k.l - 1 : k.l);
+  } catch (e) {}
+  const now = () => (S.autoLight ? level : 0);
+  const show = () => document.body.classList.toggle('no-glass', !S.glass || now() > 1);
+  function go(l) {
+    level = l;
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ l, at: Date.now() }));
+    } catch (e) {}
+    show();
+    sizeBg();
+  }
+  return {
+    fps: () => FPS[now()],
+    res: () => RES[now()],
+    level: now,
+    show,
+    // Nothing ahead of time: a screen that struggles, or a phone told to save data.
+    thrifty: () => now() > 1 || !!navigator.connection?.saveData,
+    // One frame on screen took d ms. Judged by the middle one of about five seconds, twice in a row: a song change or a
+    // menu opening is no reason.
+    frame(d) {
+      if (!S.autoLight || held || !(d < 500)) return;
+      ds.push(d);
+      if (ds.length < 150) return;
+      const mid = ds.sort((a, b) => a - b)[75];
+      ds = [];
+      if (before) {
+        // what the last step brought
+        if (mid > before * 0.9) {
+          held = true;
+          go(level - 1);
+        }
+        before = 0;
+        return;
+      }
+      slow = mid > 24 ? slow + 1 : 0;
+      if (slow < 2 || level >= FPS.length - 1) return;
+      slow = 0;
+      before = mid;
+      go(level + 1);
+    },
+  };
+})();
 
 // ---- background
 let kw = null,
@@ -126,11 +192,15 @@ $('bgc').addEventListener('webglcontextrestored', () => {
 });
 // Half the CSS-pixel size (a quarter of the device's): identical under this much blur, and it's what lets the
 // phone's GPU (Adreno 505) hold 60fps - full size ran the whole app at 32-42fps.
-// Settings -> Advanced -> Performance -> Background resolution (default 0.5).
+// Settings -> Performance -> Background resolution (default 0.5).
 function sizeBg() {
-  const c = $('bgc');
-  c.width = Math.round(innerWidth * S.bgRes);
-  c.height = Math.round(innerHeight * S.bgRes);
+  const c = $('bgc'),
+    res = S.bgRes * Lite.res(),
+    w = Math.round(innerWidth * res),
+    h = Math.round(innerHeight * res);
+  if (c.width === w && c.height === h) return; // setting the size empties the canvas: a flash at every slider step
+  c.width = w;
+  c.height = h;
   kw?.resize();
 }
 function kawarp() {
@@ -146,11 +216,11 @@ function kawarp() {
       transitionDuration: S.bgFade,
       scale: 1,
     });
-    // Frame-rate cap (Settings -> Advanced -> Performance): Kawarp's own loop, minus the frames the cap skips.
+    // Frame-rate cap (Settings -> Performance): Kawarp's own loop, minus the frames the cap skips.
     const k = kw;
     k.renderLoop = t => {
       if (!k.isPlaying) return;
-      if (S.bgFps === 'max' || t - k.lastFrameTime >= 1000 / +S.bgFps - 2) {
+      if (t - k.lastFrameTime >= 1000 / Math.min(S.bgFps === 'max' ? 1000 : +S.bgFps, Lite.fps()) - 2) {
         const dt = (t - k.lastFrameTime) / 1000;
         k.lastFrameTime = t;
         k._animationSpeed += (k._targetAnimationSpeed - k._animationSpeed) * 0.05;
@@ -160,6 +230,7 @@ function kawarp() {
       k.animationId = requestAnimationFrame(k.renderLoop);
     };
     sizeBg(); // canvas is 300x150 until told otherwise
+    kw.resize();
   } catch (e) {
     kw = null;
   } // no WebGL -> blurred-art fallback below
@@ -211,7 +282,12 @@ function accentFrom(cs) {
     g = Math.min(255, g * k);
     b = Math.min(255, b * k);
   }
-  document.documentElement.style.setProperty('--acc', `${r | 0}, ${g | 0}, ${b | 0}`);
+  const st = document.documentElement.style;
+  st.setProperty('--acc', `${r | 0}, ${g | 0}, ${b | 0}`);
+  // Lyrics in the accent sit on a background made from the same cover: mixed with white until they stand out from it.
+  const luma = 0.299 * r + 0.587 * g + 0.114 * b,
+    w = luma < 200 ? (200 - luma) / (255 - luma) : 0;
+  st.setProperty('--acc-text', [r, g, b].map(c => (c + (255 - c) * w) | 0).join(', '));
 }
 
 function background(url, im) {
@@ -296,7 +372,10 @@ window.notice = (text, ms = 3500) => {
   toastT = setTimeout(() => t.classList.remove('show'), ms);
 };
 addEventListener('offline', () => notice('Offline - lyrics and art may be missing until the network is back'));
-addEventListener('online', () => notice('Back online'));
+addEventListener('online', () => {
+  notice('Back online');
+  if (!Lyrics.rank(P.lyrics)) retryLyrics(true);
+});
 
 // ---- track changes
 const OUT = {
@@ -594,6 +673,33 @@ function topUp(id) {
   if (P.cur?.id === id) Api.find(P.cur).then(l => offerLyrics(id, l));
 }
 
+// The song on screen has no lyrics: why, for the note in their place (lyrics.js). sources: the way out is in Settings.
+window.noLyricsWhy = () => {
+  if (navigator.onLine === false) return { why: "You're offline. They load once the internet is back." };
+  const off = [...new Set((pool.get(P.id) ?? []).map(h => h.source).filter(Boolean))];
+  if (off.length)
+    return { why: `${off.join(' and ')} ${off.length > 1 ? 'have' : 'has'} them, but is switched off.`, sources: true };
+  return { why: 'None of your lyrics sources has them yet.' };
+};
+// Asks every source again, whatever plays the song. quiet: not asked for by a tap.
+let retrying = '';
+window.retryLyrics = async quiet => {
+  const t = P.cur;
+  if (!t || t.id !== P.id || retrying === t.id) return;
+  retrying = t.id;
+  Api.forget(t);
+  const offer = l => (offerLyrics(t.id, l), l);
+  const all = await Promise.all([
+    Api.get(t.id).then(offer),
+    Api.find(t).then(offer),
+    Lrclib.get(t).then(offer, () => null),
+  ]);
+  retrying = '';
+  if (P.id !== t.id || Lyrics.rank(P.lyrics)) return;
+  Lyrics.rebuild(); // the reason may be another one now
+  if (!quiet) notice(all.some(Boolean) ? 'Found, but that source is switched off' : 'Still no lyrics for this song');
+};
+
 async function onTrack(m) {
   // https covers, and the LyricDock Helper's (pc.js: http on the home network, on its own port)
   if (!/^(https:\/\/|http:\/\/[\d.]+:8977\/media\/art\/)[^"'()\\\s]+$/.test(m.art || '')) m.art = null;
@@ -703,8 +809,8 @@ function onPreload(m) {
   if (!m.for || !now || m.for === now) window.afterPreload?.(m);
   // Warm the API cache for the next song too, and keep whichever is better for when it starts.
   if (Lyrics.rank(m.lyrics) < Lyrics.top())
-    for (const ask of [Api.enabled() && Api.get(m.id), Api.find(m)])
-      ask?.then(l => {
+    for (const ask of [Api.get(m.id), Api.find(m)])
+      ask.then(l => {
         m.lyrics = collect(m.id, l) ?? m.lyrics;
       });
 }
@@ -726,10 +832,6 @@ function onMeta(m) {
     // Spotify's playbackQuality.bitrateLevel: 1 Low, 2 Normal, 3 High, 4 Very high, 5 Lossless, 6 Lossless 24-bit.
     document.body.classList.toggle('q-lossless', /lossless|hifi|hi-fi/i.test(String(m.quality)) || m.quality >= 5);
     window.qualityChanged?.();
-    $('quality').textContent =
-      { 1: 'Low', 2: 'Normal', 3: 'High', 4: 'Very high', 5: 'Lossless', 6: 'Lossless' }[m.quality] ??
-      (m.quality > 6 ? 'Lossless' : m.quality) ??
-      '';
   }
 }
 
@@ -838,11 +940,21 @@ function route(src, m) {
   if (m.type === 'pos') decideSource();
 }
 
+// How long a source may say nothing: the web is asked now and then, this phone's player reports every 4 s while the app is
+// hidden (and its changes at once), the others every second or faster.
+const quiet = k => (k === 'web' || k === 'phone' ? 7000 : 2500);
+// The song playing in a player on this phone, by its own clock: {id, pos}, or null.
+window.phoneSong = () => {
+  const s = SRC.phone,
+    gone = performance.now() - s.at;
+  return s.playing && s.track && gone < 7000 ? { id: s.track.id, pos: (s.pos.pos || 0) + gone } : null;
+};
+
 function decideSource() {
   const t = performance.now(),
     // Auto: the first that plays, else the first Spotify source still heard. Listen first: it only runs when asked to.
     ORDER = ['listen', 'bridge', 'web', 'pc', 'phone'],
-    live = k => t - SRC[k].at < (k === 'web' ? 7000 : 2500);
+    live = k => t - SRC[k].at < quiet(k);
   const want =
     S.source !== 'auto'
       ? S.source
@@ -850,6 +962,8 @@ function decideSource() {
   Web.setWanted(S.source === 'web' || (S.source === 'auto' && !(live('bridge') && SRC.bridge.playing)));
   if (want === P.source) return;
   P.source = want;
+  P.upq = []; // the other source's queue
+  window.refreshNeighbours?.(300);
   if (P.shown)
     notice(
       {
@@ -900,21 +1014,25 @@ function handle(m) {
 }
 
 // ---- automatic pairing by Spotify account: listen while signed in; a desktop asking shows the Allow prompt.
+let denyAsk = null; // the question on screen: a second computer asking answers it with no, instead of sharing its buttons
 Rtc.onAsk(
   (name, digits) =>
     new Promise(resolve => {
+      denyAsk?.();
       $('pairName').textContent = name;
       $('pairDigits').textContent = digits;
       document.body.classList.add('pair-ask');
       const done = ok => {
         document.body.classList.remove('pair-ask');
         clearTimeout(t);
+        denyAsk = null;
         if (ok) notice(`Paired with ${name}`);
         resolve(ok);
       };
       $('pairAllow').onclick = () => done(true);
       $('pairDeny').onclick = () => done(false);
       const t = setTimeout(() => done(false), 60000); // unanswered: treat as deny
+      denyAsk = () => done(false);
     }),
 );
 setInterval(() => {
@@ -974,7 +1092,7 @@ setTimeout(autoUpdate, 15000); // shortly after start
 setInterval(autoUpdate, 6 * 3600 * 1000); // and every 6 hours (fallback: the ping below is the fast path)
 
 // Update ping: scripts/ping-update.ps1 (run by release.ps1) publishes "update" to this ntfy topic, and every open
-// dock checks GitHub at once and installs - even with "Update automatically" off, so a release rolls out in seconds.
+// dock checks GitHub at once and installs - also with the regular checks switched off, so a release rolls out in seconds.
 // The ping carries nothing trusted: it only starts the normal check, and Android installs nothing that isn't signed
 // with our key. Reconnects resume from the last message seen, so a ping sent while offline still arrives (ntfy
 // keeps messages 12 h). ponytail: public topic; worst case a stranger makes docks check GitHub early.
@@ -1011,8 +1129,8 @@ let lastPing = 0,
   };
 })(Math.floor(Date.now() / 1000));
 // The path we control: every release rewrites extension/version.json on GitHub (release.ps1), and every open dock
-// reads that 30-byte file every 5 minutes. A newer version there = required: installed even with "Update automatically"
-// off. So a release reaches every open phone within ~5-10 min even when the ntfy ping is missed.
+// reads that 30-byte file every 5 minutes. A newer version there installs also with the regular checks switched off, so a
+// release reaches every open phone within ~5-10 min even when the ntfy ping is missed.
 const VERSION_URL = 'https://raw.githubusercontent.com/DhakadG/lyricdock/main/extension/version.json';
 const newer = (a, b) => {
   const x = String(a).split('.').map(Number),
@@ -1049,21 +1167,31 @@ window.showUi = on => {
     // The controls take the title's place under the cover (it fades out), and the cover gives up only what's missing.
     // #meta's resting place: with the controls up it slides 3vmin down (style.css), and measuring it there (every later
     // showUi: a button tap, the web's mouse move) grew the cover again a moment after it had shrunk.
-    const box = $('artbox').getBoundingClientRect(),
-      w = box.width,
+    const shift = el => {
+      const t = getComputedStyle(el).transform;
+      return t && t !== 'none' ? new DOMMatrix(t).f : 0;
+    };
+    const r = $('artbox').getBoundingClientRect(),
+      moved = shift($('artbox')),
+      box = { top: r.top - moved, bottom: r.bottom - moved },
+      w = r.width,
       h = $('ctl').offsetHeight,
       gap = w * 0.04;
-    const mt = getComputedStyle($('meta')).transform,
-      my = mt && mt !== 'none' ? new DOMMatrix(mt).f : 0,
+    const my = shift($('meta')),
+      // Portrait: the quick bar hangs over the cover's top edge, so the cover moves down clear of it.
+      qs = innerHeight > innerWidth && S.qsEnabled ? $('qs') : null,
+      dy = qs ? Math.max(0, qs.offsetTop + qs.offsetHeight + w * 0.03 - box.top) : 0,
       meta = $('meta').getBoundingClientRect();
     const room = (meta.height && meta.top - my >= box.bottom - 2 ? meta.bottom - my : box.bottom) - box.top;
     const tl = $('tl').getClientRects().length ? $('tl').offsetHeight + gap * 0.5 : 0; // the timeline rides under the shrunk cover
-    const s = w ? Math.min(0.94, Math.max(0.5, (room - h - gap - tl) / w)) : 0.9;
+    const s = w ? Math.min(0.94, Math.max(0.5, (room - h - gap - tl - dy) / w)) : 0.9;
+    document.documentElement.style.setProperty('--art-dy', `${dy.toFixed(1)}px`);
     document.documentElement.style.setProperty('--art-mini', s.toFixed(3));
     document.documentElement.style.setProperty('--ctl-top', `${(s * w + gap + tl).toFixed(1)}px`);
     document.documentElement.style.setProperty('--tl-dy', `${((s - 1) * w).toFixed(1)}px`);
   }
   document.body.classList.toggle('ui', on);
+  window.uiShown?.(on);
   if (on)
     hideT = setTimeout(() => {
       if (!document.body.classList.contains('qs-open')) document.body.classList.remove('ui');
@@ -1106,6 +1234,7 @@ const control = (c, arg) =>
             : send({ type: 'cmd', cmd: c, ms: arg, v: arg });
 // Spotify refused a command (spotify.js): drop the optimistic state so its next answer puts the screen back.
 window.controlFailed = () => {
+  cmdGen++;
   P.skip = null;
   P.optimistic = 0;
   P.swipeWait = 0;
@@ -1124,46 +1253,107 @@ const cmd = (c, dir) => {
 // ---- cover swipe (swipe.js): the songs on either side, and committing a swipe of 1-3 songs.
 // Next: the preloaded song, then the queue (fetched on every song change). Previous: what this phone showed before.
 P.upq = [];
-const idOf = x => x?.id || (x?.uri || '').split(':')[2] || null;
+const idOf = x => x?.id || (/^spotify:local:/.test(x?.uri || '') ? x.uri : (x?.uri || '').split(':')[2]) || null; // (files of your own: spotify.js idOf)
 window.neighbours = () => {
   // A skip still on its way to the screen (Next pressed twice quickly): count from where it is going, or the second press
   // aimed at the same song as the first and the screen changed twice, the second time when Spotify named the real one.
   const sk = P.skip && performance.now() < P.skip.until ? P.skip : null,
     id = sk?.target || P.id;
+  // The queue names the order. One that doesn't have this song in it belongs to another moment: then only the preload counts.
   const q = P.upq,
-    at = q.findIndex(x => idOf(x) === id);
-  const after = (at >= 0 ? q.slice(at + 1) : q).filter(x => idOf(x) !== id && idOf(x) !== P.id);
+    at = q.findIndex(x => idOf(x) === id),
+    known = P.next?.id && P.next.id !== id && (!P.next.for || P.next.for === id) ? P.next : null;
   const next = [];
-  if (P.next?.id && P.next.id !== id && P.next.id !== P.id && (!P.next.for || P.next.for === id)) next.push(P.next);
-  for (const x of after)
-    if (next.length < 3 && !next.some(n => n.id === idOf(x)))
-      next.push({ id: idOf(x), uri: x.uri, title: x.title, artist: x.sub, art: x.big || x.art, dur: x.dur });
+  for (const x of at >= 0 ? q.slice(at + 1) : [])
+    if (next.length < 3 && idOf(x) && idOf(x) !== id && !next.some(n => n.id === idOf(x)))
+      next.push(
+        known?.id === idOf(x)
+          ? { ...known, qid: x.qid }
+          : {
+              id: idOf(x),
+              uri: x.uri,
+              title: x.title,
+              artist: x.sub,
+              art: x.big || x.art,
+              dur: x.dur,
+              qid: x.qid,
+            },
+      );
+  if (!next.length && known) next.push(known);
   return { next, prev: (P.hist || []).slice(0, 3) };
 };
-let qFetchT = 0;
-window.refreshNeighbours = () => {
+// Each source is asked for its own queue (the computer's used to stand in for every source but the account).
+let qFetchT = 0,
+  qTries = 0;
+const askQueue = () => {
+  if (P.source === 'bridge') return send({ type: 'list', which: 'queue' });
+  const own = P.source === 'phone' ? Phone.queue() : null; // the player's own list, where it shares one
+  const account =
+    P.source === 'web' || (P.source === 'phone' && /^[A-Za-z0-9]{22}$/.test(P.id || '') && Web.loggedIn());
+  // (Empty: players share only part of it. The account knows better, and onQueue takes its word for this very song only.)
+  if (own && (own.items.length || !account)) return onQueue(own);
+  if (account)
+    Web.list('queue')
+      .then(r => onQueue(r))
+      .catch(() => {});
+};
+window.refreshNeighbours = (wait = 900) => {
   clearTimeout(qFetchT);
-  qFetchT = setTimeout(() => {
-    if (!S.swipe) return;
-    if (P.source === 'web')
-      Web.list('queue')
-        .then(r => onQueue(r))
-        .catch(() => {});
-    else send({ type: 'list', which: 'queue' });
-  }, 900);
+  qTries = 0;
+  qFetchT = setTimeout(askQueue, wait);
 };
 window.onQueue = r => {
-  if (!r || !Array.isArray(r.items)) return;
-  P.upq = [...(r.now ? [r.now] : []), ...r.items].slice(0, 12);
-  for (const x of window.neighbours().next) art(x.art); // decode now, so a swipe never waits for a cover
+  if (!r || r.error || !Array.isArray(r.items)) return; // (no answer says nothing about what comes next)
+  // A queue read while Spotify was still changing songs is the old song's: ask again instead of believing it.
+  const sk = P.skip && performance.now() < P.skip.until ? P.skip : null,
+    on = sk?.target || P.id;
+  if (r.now && idOf(r.now) !== on && (sk || r.now.title !== P.cur?.title)) {
+    if (qTries++ < 3) {
+      clearTimeout(qFetchT);
+      qFetchT = setTimeout(askQueue, 1200);
+    }
+    return;
+  }
+  P.upq = [{ ...r.now, uri: r.now?.uri, id: on }, ...r.items].slice(0, 12);
+  if (!r.items.length && !sk && P.next?.for === on) P.next = null; // it was the last one: what was next is gone
+  const nb = window.neighbours().next;
+  // Something was queued or reordered since the preload: that is the next song now.
+  if (!sk && nb[0] && nb[0].id !== P.next?.id)
+    onPreload({
+      type: 'preload',
+      ...nb[0],
+      album: '',
+      ahead: 1,
+      after: /^spotify:/.test(on) ? on : `spotify:track:${on}`,
+      lyrics: null,
+    });
+  for (const x of nb) art(x.art); // decode now, so a swipe never waits for a cover
 };
-// Commands in order, spaced: Spotify drops a burst of skips sent in the same instant.
-let cmdChain = Promise.resolve();
-const queueCmd = c => {
-  cmdChain = cmdChain.then(() => {
-    control(c);
-    return sleep(170);
-  });
+// Songs added, removed or shuffled in Spotify while this one plays: look again now and then, and on coming back.
+setInterval(() => P.playing && !document.hidden && !P.skip && window.refreshNeighbours(0), 20000);
+document.addEventListener('visibilitychange', () => document.hidden || window.refreshNeighbours(300));
+// Commands in order, each after the last was answered: Spotify drops a burst of skips sent in the same instant.
+let cmdChain = Promise.resolve(),
+  cmdLeft = 0,
+  cmdGen = 0,
+  cmdAt = 0; // when the last one was answered
+const queueCmd = (c, arg) => {
+  const gen = cmdGen;
+  cmdLeft++;
+  cmdChain = cmdChain
+    .then(async () => {
+      if (gen !== cmdGen) return; // one before it was refused (controlFailed): the rest would land anywhere
+      await Promise.race([control(c, arg), sleep(4000)]);
+      await sleep(170);
+    })
+    .catch(() => {})
+    .finally(() => {
+      cmdLeft--;
+      cmdAt = performance.now();
+    });
+};
+const sendSkips = (n, dir) => {
+  for (let i = 0; i < n; i++) queueCmd(dir > 0 ? 'next' : 'prev', dir > 0 ? undefined : { hard: true });
 };
 window.swipeTo = k => {
   const n = Math.abs(k),
@@ -1171,8 +1361,10 @@ window.swipeTo = k => {
     list = k > 0 ? nb.next : nb.prev,
     t = list[n - 1] || null,
     now = performance.now();
-  // "Previous" more than 3 s into a song only restarts it, so one extra press goes back the first song.
-  for (let i = 0; i < n + (k < 0 && pos() > 3000 ? 1 : 0); i++) queueCmd(k > 0 ? 'next' : 'prev');
+  // A player that shares its queue is sent straight to the song. Otherwise one press per song - and "previous" more than
+  // 3 s into a song only restarts it, so one extra press goes back the first song (the account's does that itself).
+  if (k > 0 && P.source === 'phone' && t?.qid != null) queueCmd('skipTo', t.qid);
+  else sendSkips(n + (k < 0 && P.source !== 'web' && pos() > 3000 ? 1 : 0), k);
   P.dir = Math.sign(k);
   P.dirAt = now;
   P.skipAt = now;
@@ -1188,7 +1380,37 @@ window.swipeTo = k => {
     P.id,
   ]);
   pass.delete(t.id);
-  P.skip = { target: t.id, pass, until: now + 5000, passed: k > 0 ? list.slice(0, n - 1) : [] };
+  // path: every song from the one it left to the one it's going to, to finish the job if Spotify drops a skip on the way.
+  const from = prevSkip?.target || P.id,
+    way = [from, ...list.slice(0, n).map(x => x.id)],
+    path = !prevSkip
+      ? way
+      : prevSkip.path && prevSkip.dir === Math.sign(k)
+        ? [...prevSkip.path, ...way.slice(1)]
+        : null;
+  P.skip = {
+    target: t.id,
+    pass,
+    until: now + 5000,
+    passed: k > 0 ? list.slice(0, n - 1) : [],
+    path,
+    dir: Math.sign(k),
+    fixes: 0,
+  };
+  // Going back: the songs just left are the next ones again.
+  if (k < 0) {
+    const at = P.upq.findIndex(x => idOf(x) === from),
+      left = at >= 0 ? P.upq.slice(at) : P.cur?.id === from ? [{ ...P.cur, sub: P.cur.artist }] : [];
+    P.upq = left.length
+      ? [
+          ...list
+            .slice(0, n)
+            .reverse()
+            .map(x => ({ ...x, sub: x.artist, qid: undefined })),
+          ...left,
+        ].slice(0, 12)
+      : [];
+  }
   P.optimistic = now + 5000;
   P.pos = 0;
   P.at = now;
@@ -1204,8 +1426,25 @@ function settleSkip(since, final) {
   const s = SRC[P.source],
     t = s.track;
   if (!t?.id || t.id === P.id || since !== P.skipAt) return; // a newer skip runs its own checks
-  if (!final && (s.trackAt || 0) < since) return;
-  if (performance.now() - (s.trackAt || 0) < 1200) return setTimeout(settleSkip, 400, since, final);
+  const now = performance.now(),
+    sk = P.skip;
+  // Nothing named since the skip (or since the missing ones were sent again): Spotify is still on its way, look again.
+  if (!final && (s.trackAt || 0) < (sk?.sentAt ?? since))
+    return void (sk && now < sk.until && setTimeout(settleSkip, 400, since, false));
+  if (cmdLeft || now - (s.trackAt || 0) < 1200) return setTimeout(settleSkip, 400, since, final);
+  // No word since well after the last skip was answered (a tunnel): what it said before is old news. Neither a dropped
+  // skip (one more would overshoot) nor a reason to put the old song back.
+  if ((s.at || 0) < cmdAt + 1500) return setTimeout(settleSkip, 400, since, final);
+  if (final && sk?.fixes && now < sk.until) return setTimeout(settleSkip, sk.until - now, since, true);
+  // Stopped on a song it should only have passed: Spotify dropped a skip. Send the ones still missing.
+  const at = sk?.path ? sk.path.lastIndexOf(t.id) : -1;
+  if (!final && at > 0 && at < sk.path.length - 1 && sk.fixes < 2 && now < sk.until) {
+    sk.fixes++;
+    sk.sentAt = now;
+    sk.until = P.optimistic = now + 5000;
+    sendSkips(sk.path.length - 1 - at, sk.dir);
+    return setTimeout(settleSkip, 1500, since, false);
+  }
   P.skip = null;
   P.swipeWait = 0;
   onTrack({ ...t });
@@ -1238,6 +1477,7 @@ function jump(k) {
     P.swipeWait = 0;
     return;
   } // nothing known: Spotify's answer animates as usual
+  setTimeout(settleSkip, 1500, P.skipAt);
   change({ ...t, lyrics: t.lyrics ?? pre.get(t.id)?.lyrics ?? null, dir: Math.sign(k) }, false);
 }
 $('prev').onclick = () => (pos() > 3000 ? cmd('prev', -1) : jump(-1)); // late in a song, previous restarts it
@@ -1308,7 +1548,25 @@ $('sclose').onclick = () => Settings.close();
 $('settings').addEventListener('click', e => {
   if (e.target.id === 'settings') Settings.close();
 }); // tap outside the sheet
-$('sreset').onclick = () => Settings.reset();
+// Everything at once, and no undo: the first tap asks.
+let resetT = 0;
+$('sreset').onclick = () => {
+  const b = $('sreset'),
+    sure = b.classList.contains('sure');
+  clearTimeout(resetT);
+  const calm = () => {
+    b.classList.remove('sure');
+    b.textContent = 'Reset all';
+  };
+  if (sure) {
+    calm();
+    Settings.reset();
+    return window.notice?.('All settings are back to their defaults');
+  }
+  b.classList.add('sure');
+  b.textContent = 'Tap again';
+  resetT = setTimeout(calm, 3000);
+};
 // A seek is applied at once; for a moment beats still carrying the old position (Spotify has not caught up) are ignored, so the
 // bar and the lyrics do not jump back and forth.
 const seek = t => {
@@ -1330,7 +1588,8 @@ $('bar').addEventListener('click', e => {
     document.body.classList.contains('scrubbing')
   )
     return;
-  seek(Math.round((e.clientX / innerWidth) * P.dur));
+  const r = $('bar').getBoundingClientRect(); // (inset at the corners: not the whole width)
+  seek(Math.round(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * P.dur));
 });
 
 // Keep-alive for the bridge: an adb-forwarded socket can stay "open" on the PC after the phone end dies,
@@ -1362,12 +1621,26 @@ setInterval(() => {
 }, 1000);
 
 // ---- settings + presets live on the desktop too (Spicetify LocalStorage), so a new phone starts configured.
+// Never the keys: they stay on the screen they were typed on (and in the LyricDock account, sync.js).
 let syncT;
+const noKeys = () => ({ ...S, apiKey: '', videoKey: '', spClientId: '' });
+// Spotify's panel marks the settings that do nothing right now: tell it when that changes.
+let inUse = '',
+  inUseT = 0;
+Settings.onChange(() => {
+  clearTimeout(inUseT);
+  inUseT = setTimeout(() => {
+    const now = Settings.inUse();
+    if (now !== inUse && P.gotHello) send({ type: 'schema', schema: Settings.schema() });
+    inUse = now;
+  }, 400);
+});
 Settings.onChange(() => {
   clearTimeout(syncT);
-  syncT = setTimeout(() => send({ type: 'settings', S }), 400);
+  syncT = setTimeout(() => send({ type: 'settings', S: noKeys() }), 400);
 });
-Settings.onPreset((action, name) => send({ type: 'preset', action, name, S }));
+Settings.onPreset((action, name) => send({ type: 'preset', action, name, S: noKeys() }));
+window.bridgeUp = () => performance.now() - SRC.bridge.at < 5000; // Spotify on the computer is talking to this screen
 
 // ---- notch + rounded corners. Android reports the camera cutout's safe insets and each corner's radius
 // (CSS px); they change with rotation. The progress bar floats just above the edge, and its ends are pulled
@@ -1491,12 +1764,13 @@ function apply(k) {
   b.classList.toggle('show-liked', S.showLiked);
   b.classList.toggle('heart-liked-only', S.heartLikedOnly);
   b.classList.toggle('no-motion-badge', !S.motionBadge);
-  b.classList.toggle('show-quality', S.showQuality);
-  try {
-    Dock.setOrientation(S.orientation);
-  } catch (e) {}
+  if (!k || k === '*' || k === 'orientation')
+    try {
+      Dock.setOrientation(S.orientation);
+    } catch (e) {}
   applyInsets();
   const r = document.documentElement.style;
+  r.fontSize = S.menuText === 1 ? '' : `${16 * S.menuText}px`; // menus are sized in rem, the player in vmin
   r.setProperty('--size', S.size);
   r.setProperty('--dim', S.bgDim);
   r.setProperty('--bgsat', S.bgSaturation); // Vibrance: the CSS backgrounds (kawarp gets it below)
@@ -1506,7 +1780,7 @@ function apply(k) {
   r.setProperty('--lop', S.lineOpacity);
   r.setProperty('--blur', S.blurAmount + 'px');
   r.setProperty('--gk', S.glowStrength);
-  b.classList.toggle('no-glass', !S.glass);
+  Lite.show();
   placeCtl();
   if (kw) {
     kw.animationSpeed = S.bgSpeed;
@@ -1592,16 +1866,22 @@ const clock = t => {
   return `${(t / 60) | 0}:${String(t % 60).padStart(2, '0')}`;
 };
 let lastT = performance.now(),
-  lastSec = -1;
+  lastSec = -1,
+  lastPos = -1,
+  rest = 0, // seconds that nothing has moved: paused, and every line has settled
+  skipped = 0;
 const linkLog = (window.linkLog = []);
 (function tick(t) {
+  requestAnimationFrame(tick); // first: an error in one frame must not stop the lyrics for good
+  if (rest > 3 && ++skipped % 6) return; // a paused song needs no 60 looks a second
   const dt = Math.min(0.1, (t - lastT) / 1000) || 0.016;
+  if (!rest && P.playing) Lite.frame(t - lastT);
   lastT = t;
   // Bridge beats every 500ms; the Web API is polled every 1s (3s while paused). Liveness is anything heard from the
   // source, not P.at: beats are deliberately ignored for a moment after a skip or seek, and a song change can queue a
   // big chunked track message ahead of them - neither is a lost link, so neither may flash "Reconnecting".
   const heard = SRC[P.source].heard;
-  const stale = !(heard && performance.now() - heard < (P.source === 'web' ? 7000 : 2500));
+  const stale = !(heard && performance.now() - heard < quiet(P.source));
   if (stale !== document.body.classList.contains('stale')) {
     document.body.classList.toggle('stale', stale);
     linkLog.push({ at: new Date().toLocaleTimeString(), stale }); // read over CDP when testing failover
@@ -1616,7 +1896,8 @@ const linkLog = (window.linkLog = []);
     $('tcur').textContent = $('dcur').textContent = $('tlcur').textContent = clock(real);
     $('tdur').textContent = $('ddur').textContent = $('tldur').textContent = clock(P.dur);
   }
-  Lyrics.update(P.lyrHold ?? p, dt);
+  rest = !P.playing && real === lastPos && Lyrics.idle() ? rest + dt : 0;
+  lastPos = real;
+  Lyrics.update(P.lyrHold ?? p, dt, P.dur);
   beatBg(p);
-  requestAnimationFrame(tick);
 })(performance.now());

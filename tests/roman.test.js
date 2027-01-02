@@ -17,6 +17,8 @@ const cases = {
   प्यार: 'Pyaar',
   तेरा: 'Tera',
   'Hello ਦਿਲ': 'Hello dil',
+  कॉल: 'Kol', // the vowel of English words
+  ऑन: 'On',
   // Urdu / Shahmukhi
   دل: 'Dil',
   'تیرا پیار': 'Tera pyaar',
@@ -46,4 +48,8 @@ const scripts = [
 for (const [src, to, want] of scripts) assert.strictEqual(toScript(src, to), want, `${src} -> ${to}`);
 // other Brahmic scripts romanize too (through Devanagari)
 assert.strictEqual(translit('ভালোবাসা'), 'Bhaalobaasa');
+// short e / o and the extra consonants of the southern scripts are not dropped
+assert.strictEqual(translit('என்'), 'En');
+assert.strictEqual(translit('ஒரு'), 'Oru');
+assert.strictEqual(translit('பெண்'), 'Pen');
 console.log('roman ok');

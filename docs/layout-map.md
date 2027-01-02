@@ -1,9 +1,9 @@
 # LyricDock — layout map and block names
 
 One vocabulary for the design file (Figma "Dumpyard" → page _LyricDock · Design File_), this document, and the phone.
-On the phone: **Settings → Layout → Show block names** draws a dashed outline and the name on every block below (`data-block` attributes in `index.html`).
+On the phone: **Settings → Developer → Show block names** draws a dashed outline and the name on every block below (`data-block` attributes in `index.html`).
 
-## The 9 layouts (Settings → Layout → Layout)
+## The 7 layouts (Settings → Layout → Layout)
 
 | Name              | id           | Blocks it shows                                                                                | Progress bar             |
 | ----------------- | ------------ | ---------------------------------------------------------------------------------------------- | ------------------------ |
@@ -50,11 +50,11 @@ Landscape reference size 760 × 360 CSS px (Galaxy M01); all sizes are `vmin`, s
 
 ## Quick bar per layout
 
-Default / TV: ⇄ swap cover side · Aa romanization · ▯ layout picker · ⚙ quick settings.
+Default: ⇄ swap cover side · Aa romanization · ▯ layout picker · ⚙ quick settings.
 Player card / Lyrics only / Cinema / Now Bar: Aa · ▯ · ⚙.
 Cover + clock: ⇄ · ◐ card colour · ss seconds · ▯ · ⚙. Flip clock: ◐ · ss · 12/24 · ▯ · ⚙.
 
 ## Quick settings contents (the ⚙ sheet)
 
-Lyric layouts: Romanization, Text size, Alignment, Weight, Line spacing, Other lines brightness, Blur distant lines, Glow, Lyrics scroll (+ Cover side / Progress bar in Default & TV; Time of day, Battery, Battery style, Corner in the cover-less layouts; Spinning cover in Now Bar).
+Lyric layouts: Romanization, Text size, Alignment, Weight, Line spacing, Other lines brightness, Blur distant lines, Glow, Lyrics scroll (+ Cover side / Progress bar in Default; Time of day, Battery, Battery style, Corner in the cover-less layouts; Spinning cover in Now Bar).
 Clock layouts: Card colour, Seconds, Time format, Arrangement, Flip animation, Coming in and going out, Show the cards, Size, Digit gaps, Dim, Flip sound, Sound volume, Vibrate on flip (+ Cover side in Cover + clock).

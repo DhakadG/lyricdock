@@ -107,12 +107,14 @@
     SCHEMA_KEY = 'lyricdock:schema',
     DIRTY_BY = 'lyricdock:dirtyBy';
   const okSettings = s => s && typeof s === 'object' && !Array.isArray(s) && JSON.stringify(s).length < 20000;
+  const noKeys = ({ apiKey, videoKey, spClientId, ...S }) => S;
   const settingsFor = code => (code && readJson(SET_BY, {})[code]) || readJson(SETTINGS_KEY, {});
-  function saveSettings(code, S) {
-    writeJson(SETTINGS_KEY, S);
+  // keep: a key typed in the panel while the phone is away waits here until the phone has it.
+  function saveSettings(code, S, keep) {
+    writeJson(SETTINGS_KEY, noKeys(S));
     if (code) {
       const by = readJson(SET_BY, {});
-      by[code] = S;
+      by[code] = keep ? S : noKeys(S);
       writeJson(SET_BY, by);
     }
   }
@@ -302,7 +304,10 @@
       .then(r => r.json())
       .then(
         j => {
-          helperIp = /^\d+\.\d+\.\d+\.\d+$/.test(j?.ip || '') ? j.ip : null;
+          // (with the code that lets a paired phone hear what plays on this PC: helper, media.rs)
+          helperIp = /^\d+\.\d+\.\d+\.\d+$/.test(j?.ip || '')
+            ? j.ip + (/^\w+$/.test(j.key || '') ? `/${j.key}` : '')
+            : null;
         },
         () => {
           helperIp = null;
@@ -395,6 +400,7 @@
       const m = safe(() => JSON.parse(e.data), null);
       if (!m?._c) return w.onmessage?.({ data: e.data });
       const p = parts.get(m._c) ?? [];
+      if (!p.length && parts.size > 7) parts.delete(parts.keys().next().value); // a message the link lost half of
       p[m.i] = m.d;
       parts.set(m._c, p);
       if (p.filter(x => x !== undefined).length === m.n) {
@@ -716,7 +722,7 @@
     const S = settingsFor(code);
     sendTo(s, {
       type: 'hello',
-      last: S,
+      last: noKeys(S), // (keys stay on the screen they were typed on)
       presets: readJson(PRESETS_KEY, {}),
       paired: !!code,
       desk: deskName(),
@@ -749,7 +755,6 @@
 
   const URI = /^spotify:[a-z]+:[A-Za-z0-9:._-]+$/;
   // API keys / client IDs stay on the phone they were typed on: never in presets, exports or broadcasts.
-  const noKeys = ({ apiKey, videoKey, spClientId, ...S }) => S;
   function onMessage(data, from) {
     const m = safe(() => JSON.parse(data), null);
     if (!m || typeof m !== 'object') return;
@@ -779,7 +784,7 @@
     } else if (m.type === 'settings' && okSettings(m.S)) {
       saveSettings(from.code, m.S);
       if (!panelPhone || panelPhone === from.code) syncControls(m.S);
-    } else if (m.type === 'schema' && Array.isArray(m.schema) && JSON.stringify(m.schema).length < 60000) {
+    } else if (m.type === 'schema' && Array.isArray(m.schema) && JSON.stringify(m.schema).length < 200000) {
       writeJson(SCHEMA_KEY, m.schema);
       if (m.builtins && typeof m.builtins === 'object' && JSON.stringify(m.builtins).length < 20000)
         writeJson('lyricdock:builtins', m.builtins);
@@ -939,6 +944,16 @@
     }
   }
 
+  // The queue was emptied to be put back in another order: should Spotify refuse that, the songs go back as they were.
+  async function refill(want, had) {
+    const uris = l => l.map(t => ({ uri: t.uri }));
+    try {
+      await Spicetify.addToQueue(uris(want));
+    } catch (e) {
+      await Spicetify.addToQueue(uris(had)).catch(() => {});
+      throw e;
+    }
+  }
   async function act(cmd, uri, uid) {
     try {
       if (cmd === 'queueAdd') await Spicetify.addToQueue([{ uri }]);
@@ -951,7 +966,7 @@
           .filter(t => t?.uri);
         if (queued.length) await Spicetify.removeFromQueue(queued.map(t => ({ uri: t.uri, uid: t.uid })));
         const rest = queued.filter(t => !(t.uri === uri && (!uid || t.uid === uid)));
-        await Spicetify.addToQueue([{ uri }, ...rest.map(t => ({ uri: t.uri }))]);
+        await refill([{ uri }, ...rest], queued);
       } else if (cmd === 'like' || cmd === 'unlike') {
         const L = Spicetify.Platform.LibraryAPI;
         try {
@@ -1003,7 +1018,7 @@
         at = rest.indexOf(dest) + (after ? 1 : 0);
       rest.splice(at, 0, it);
       await Spicetify.removeFromQueue(queued.map(t => ({ uri: t.uri, uid: t.uid })));
-      await Spicetify.addToQueue(rest.map(t => ({ uri: t.uri })));
+      await refill(rest, queued);
       return { ok: true };
     } catch (e) {
       return { ok: false, error: String(e?.message || e).slice(0, 120) };
@@ -1516,18 +1531,57 @@
       fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`)
         .then(x => (x.ok ? x.json() : []))
         .catch(() => []);
-    let hits = await search(`${m.title} ${m.artist_name}`);
-    if (!hits.length) hits = await search(m.title || '');
-    if (dur) hits = hits.filter(h => Math.abs(h.duration - dur) < 5); // title-only search can hit other songs
+    // A search finds the words anywhere (a cover, somebody else's song of that name): a hit must be this song by name too.
+    const norm = s =>
+        String(s ?? '')
+          .toLowerCase()
+          .normalize('NFKD')
+          .replace(/\p{M}/gu, '')
+          .replace(/\s*[([][^)\]]*[)\]]|\s+-\s+.*$/g, '')
+          .replace(/[^\p{L}\p{N}]+/gu, ' ')
+          .trim(),
+      latin = s => /[a-z]/.test(s),
+      close = (a, b) => {
+        const A = norm(a),
+          B = norm(b);
+        if (!A || !B || latin(A) !== latin(B)) return true; // another script can't be compared: the length decides
+        const w = new Set(B.split(' '));
+        return (
+          A === B ||
+          A.startsWith(B + ' ') ||
+          B.startsWith(A + ' ') ||
+          A.replace(/ /g, '') === B.replace(/ /g, '') ||
+          (w.size > 1 && A.split(' ').filter(x => w.has(x)).length * 2 > w.size)
+        );
+      },
+      // The artist: one word in common is enough ("Harrdy Sandhu" / "Hardy Sandhu").
+      by = h => {
+        const A = norm(m.artist_name),
+          B = norm(h.artistName),
+          w = new Set(B.split(' ').filter(x => x.length > 2));
+        return (
+          !A || !B || latin(A) !== latin(B) || A === B || A.split(' ').some(x => w.has(x) && x !== 'the' && x !== 'and')
+        );
+      },
+      fits = h => close(m.title, h.trackName) && by(h) && (!dur || Math.abs(h.duration - dur) < 5);
+    let hits = (await search(`${m.title} ${m.artist_name}`)).filter(fits);
+    if (!hits.length) hits = (await search(m.title || '')).filter(fits);
     const r = hits.sort(
       (a, b) => !!b.syncedLyrics - !!a.syncedLyrics || Math.abs(a.duration - dur) - Math.abs(b.duration - dur),
     )[0];
     if (r?.syncedLyrics) {
       const lines = r.syncedLyrics
         .split('\n')
-        .map(s => s.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)/))
-        .filter(Boolean)
-        .map(([, mm, ss, s]) => ({ t: Math.round((+mm * 60 + +ss) * 1000), s }));
+        .flatMap(s => {
+          const x = /^\s*((?:\[\d+:\d+(?:[.:]\d+)?\])+)\s*(.*)/.exec(s); // "[00:12.00][01:30.00]text": a line sung twice
+          return x
+            ? [...x[1].matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)].map(([, mm, ss]) => ({
+                t: Math.round((+mm * 60 + +ss.replace(':', '.')) * 1000),
+                s: x[2],
+              }))
+            : [];
+        })
+        .sort((a, b) => a.t - b.t);
       return { kind: 'line', lines: withEnds(lines), writers: [], source: 'LRCLIB' };
     }
     if (r?.plainLyrics)
@@ -1622,14 +1676,17 @@
 
   // Fallback lyrics (Spotify, then LRCLIB), fetched once per song - for the upcoming songs too, so a song change
   // never waits on the network. Ads have no lyrics; local files and podcasts can't use Spotify's endpoint.
-  // The phone's Settings -> Lyrics sources ('Source:kind', '-' = off): does it rank source a above every b entry?
+  // The phones' Settings -> Lyrics sources ('Source:kind', '-' = off): does one rank source a above every b entry?
   // Then a is fetched even when b has lyrics, and sent along as an alternative (lyrics.alts) for the phone to pick.
   const prefers = (a, b) => {
-    const o = readJson(SETTINGS_KEY, {}).srcOrder;
-    if (!Array.isArray(o)) return false;
-    const i = o.findIndex(k => k.startsWith(a + ':')),
-      j = o.findIndex(k => b.some(s => k.startsWith(s + ':')));
-    return i >= 0 && (j < 0 || i < j);
+    // (each connected phone by its own settings: the last ones saved can be another phone's)
+    const on = openLinks().map(l => settingsFor(l.code));
+    return (on.length ? on : [readJson(SETTINGS_KEY, {})]).some(({ srcOrder: o }) => {
+      if (!Array.isArray(o)) return false;
+      const i = o.findIndex(k => k.startsWith(a + ':')),
+        j = o.findIndex(k => b.some(s => k.startsWith(s + ':')));
+      return i >= 0 && (j < 0 || i < j);
+    });
   };
   const withAlt = (a, b) => (a && b ? { ...a, alts: [b] } : (a ?? b));
   const lyricJobs = new Map(); // id -> Promise<lyrics> (.done once settled)
@@ -1952,7 +2009,7 @@
     .ldx-h h2{font-size:28px;font-weight:700;letter-spacing:-.025em;margin:0}
     .ldx-lead{color:var(--sub);margin:4px 0 22px;max-width:72ch;line-height:1.5}
     .ldx-sec{font-size:15px;font-weight:700;margin:26px 2px 10px;display:flex;justify-content:space-between;align-items:baseline}
-    .ldx-sec a{font-size:12.5px;font-weight:600;color:var(--sub);cursor:pointer} .ldx-sec a:hover{color:#fff;text-decoration:underline}
+    .ldx-sec button{background:none;border:0;padding:4px 2px;font:600 12.5px/1.2 ${FONT};color:var(--sub);cursor:pointer} .ldx-sec button:hover{color:#fff;text-decoration:underline}
     .ldx-box{background:#181818;border-radius:10px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);margin-bottom:18px}
     .ldx-row{display:flex;align-items:center;justify-content:space-between;gap:28px;padding:15px 18px;border-top:1px solid var(--hair)}
     .ldx-row:first-child{border-top:0}
@@ -1960,6 +2017,10 @@
     .ldx-row b{font-weight:600;font-size:14.5px;display:flex;align-items:center;gap:8px}
     .ldx-row small{display:block;color:var(--sub);font-size:12.8px;line-height:1.5;margin-top:4px;max-width:78ch}
     .ldx-row .ldx-in{font-size:11px;font-weight:600;color:rgba(255,255,255,.45);padding:2px 7px;border-radius:5px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);cursor:pointer}
+    .ldx button.ldx-in{background:none;border:0;font-family:inherit} .ldx button.ldx-in:hover{color:#fff}
+    .ldx-row .ldx-off{color:#ffb55c}
+    .ldx button.ld-btn:disabled{opacity:.35;cursor:default;transform:none}
+    .ldx :is(button,select,input):focus-visible{outline:2px solid #fff;outline-offset:2px}
     .ldx-row.flash{animation:ldxFlash 1.6s ease-out} @keyframes ldxFlash{0%,30%{background:rgba(30,215,96,.12)}}
     .ldx mark{background:rgba(30,215,96,.22);color:#fff;border-radius:3px;padding:0 2px}
     .ldx-empty{color:var(--sub);padding:30px 4px}
@@ -2036,8 +2097,8 @@
   function change(k, v) {
     const S = settingsFor(panelPhone);
     S[k] = v;
-    saveSettings(panelPhone, S);
     const l = panelPhone ? linkFor(panelPhone) : openLinks()[0];
+    saveSettings(panelPhone, S, !l);
     if (l) sendTo(l, { type: 'set', k, v });
     else if (panelPhone) dirty(panelPhone, true);
     preview(S);
@@ -2066,10 +2127,12 @@
       return s;
     }
     if (x.type === 'range') {
-      const out = h('span', { className: 'ld-val' }, `${v}${x.unit ?? ''}`);
+      const say = n => (x.pct ? `${Math.round(n * 100)} %` : `${n}${x.unit ?? ''}`);
+      const out = h('span', { className: 'ld-val' }, say(v));
+      out.say = say;
       const r = h('input', { type: 'range', min: x.min, max: x.max, step: x.step, value: v });
       r.oninput = () => {
-        out.textContent = `${r.value}${x.unit ?? ''}`;
+        out.textContent = say(+r.value);
         change(x.k, +r.value);
       };
       r.dataset.k = x.k;
@@ -2106,12 +2169,14 @@
           'b',
           {},
           mark(x.label, q),
-          ...(where ? [h('span', { className: 'ldx-in', onclick: () => go(where, x.k) }, where)] : []),
+          ...(where ? [h('button', { className: 'ldx-in', onclick: () => go(where, x.k) }, where)] : []),
         ),
         ...(x.help || x.desc ? [h('small', {}, mark(x.help || x.desc, q))] : []),
+        ...(x.off ? [h('small', { className: 'ldx-off' }, 'Not in use with the other settings as they are now.')] : []),
       ),
       control(x, S),
     );
+    for (const c of r.querySelectorAll('input,select')) c.setAttribute('aria-label', x.label);
     r.dataset.row = x.k;
     return r;
   }
@@ -2126,7 +2191,7 @@
       if (c.type === 'checkbox') c.checked = !!v;
       else if (String(c.value) !== String(v)) c.value = v;
       const out = panel.querySelector(`[data-out="${c.dataset.k}"]`);
-      if (out && c.type === 'range') out.textContent = `${v}${out.textContent.replace(/^[-\d.]+/, '')}`;
+      if (out && c.type === 'range') out.textContent = out.say?.(v) ?? v;
     }
     preview(S);
   }
@@ -2203,11 +2268,11 @@
   let releases = null;
   async function loadReleases() {
     if (releases) return releases;
-    releases = (
-      await fetch('https://api.github.com/repos/DhakadG/lyricdock/releases?per_page=12')
-        .then(r => r.json())
-        .catch(() => [])
-    )
+    const all = await fetch('https://api.github.com/repos/DhakadG/lyricdock/releases?per_page=12')
+      .then(r => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (!Array.isArray(all)) return []; // offline, or GitHub's hourly limit: asked again when the panel opens next
+    releases = all
       .filter(r => /^v\d+\.\d+\.\d+$/.test(r?.tag_name ?? ''))
       .map(r => ({ v: r.tag_name.slice(1), pre: r.prerelease }));
     return releases;
@@ -2249,8 +2314,9 @@
           desc: g.desc,
         })),
       ]);
-    const src = list.find(([c]) => c === 'Source');
-    (src ? src[1] : list[0][1]).push({
+    // (the phone's own names for its categories: settings.js CATS)
+    for (const l of list) l[0] = { View: 'Look', Device: 'This screen', System: 'App' }[l[0]] ?? l[0];
+    list[0][1].push({
       id: 'presets',
       label: 'Presets',
       icon: I.presets,
@@ -2280,7 +2346,7 @@
     renderPanel(true);
     if (k)
       setTimeout(() => {
-        const r = main?.querySelector(`[data-row="${CSS.escape(String(k))}"]`);
+        const r = main?.querySelector(`[data-row="${window.CSS.escape(String(k))}"]`);
         if (r) {
           r.scrollIntoView({ block: 'center' });
           r.classList.add('flash');
@@ -2449,7 +2515,7 @@
         'Find devices',
         s
           ? h(
-              'a',
+              'button',
               {
                 onclick: () => {
                   stopScan();
@@ -2542,7 +2608,7 @@
                 {},
                 s.running && !s.scanned
                   ? `Asking phones on ${[s.ip ? 'this network' : '', s.account ? 'your Spotify account' : ''].filter(Boolean).join(' and ') || 'this network'}.`
-                  : 'Open LyricDock on the phone and connect it to the same Wi-Fi (or sign it in to your Spotify account in its Settings → Playback source), then search again.',
+                  : 'Open LyricDock on the phone and connect it to the same Wi-Fi (or sign it in to your Spotify account in its Settings → Music), then search again.',
               ),
             ),
             s.running && !s.scanned
@@ -2711,7 +2777,18 @@
     );
     const chosen = () =>
       sel.value.startsWith('b:') ? { ...defs, ...builtins[sel.value.slice(2)] } : presets[sel.value.slice(2)];
-    const name = h('input', { type: 'text', placeholder: 'New preset name' });
+    const name = h('input', { type: 'text', placeholder: 'New preset name', ariaLabel: 'New preset name' });
+    sel.setAttribute('aria-label', 'Preset');
+    // (only your own can be deleted)
+    const del = btn('Delete', () => {
+      const n = sel.value.slice(2);
+      if (!sel.value.startsWith('u:') || !confirm(`Delete the preset "${n}"? Every phone loses it.`)) return;
+      const p = { ...presets };
+      delete p[n];
+      savePresets(p);
+    });
+    sel.onchange = () => (del.disabled = !sel.value.startsWith('u:'));
+    sel.onchange();
     const savePresets = p => {
       writeJson(PRESETS_KEY, p);
       send({ type: 'presets', presets: p });
@@ -2719,7 +2796,7 @@
     };
     return [
       ...header(
-        'Source',
+        'General',
         'Presets',
         'Built-in looks and your own. Yours are stored here in Spotify, so every phone can use them.',
       ),
@@ -2751,12 +2828,7 @@
               },
               true,
             ),
-            btn('Delete', () => {
-              if (!sel.value.startsWith('u:')) return;
-              const p = { ...presets };
-              delete p[sel.value.slice(2)];
-              savePresets(p);
-            }),
+            del,
           ),
         ),
         h(
@@ -2769,7 +2841,7 @@
             name,
             btn('Save', () => {
               const n = name.value.trim().slice(0, 40);
-              if (!n) return;
+              if (!n || (n in presets && !confirm(`Replace the preset "${n}"?`))) return;
               savePresets({ ...presets, [n]: noKeys(S) });
             }),
           ),
@@ -2862,7 +2934,7 @@
           ...(g.cat === 'View'
             ? [
                 h(
-                  'a',
+                  'button',
                   {
                     onclick: () => {
                       LS.set('lyricdock:hidePreview', LS.get('lyricdock:hidePreview') === '1' ? '0' : '1');
@@ -2874,7 +2946,7 @@
               ]
             : []),
           h(
-            'a',
+            'button',
             {
               onclick: () => {
                 if (confirm(`Reset "${g.group}" to defaults?`))
@@ -2978,16 +3050,18 @@
 
   function openPanel() {
     if (panel?.isConnected) return;
-    panel = h('div', { className: 'ldx', role: 'dialog' });
+    const from = document.activeElement;
+    panel = h('div', { className: 'ldx', role: 'dialog', ariaModal: 'true', ariaLabel: 'LyricDock' });
     panel.innerHTML = `<div class="ldx-card"><div class="ldx-head"><div class="ldx-title">LyricDock</div><span class="ldx-pill">${VERSION === 'dev' ? 'development' : 'v' + VERSION}</span>
       <div class="ldx-conn"><i></i><span></span></div><button class="ldx-x" aria-label="Close">${svgIcon(I.close)}</button></div>
-      <div class="ldx-body"><nav class="ldx-nav"><div class="ldx-find">${svgIcon(I.search)}<input type="search" placeholder="Search settings…"></div><div class="ldx-list"></div></nav><main class="ldx-main"></main></div></div>`;
+      <div class="ldx-body"><nav class="ldx-nav"><div class="ldx-find">${svgIcon(I.search)}<input type="search" placeholder="Search settings…" aria-label="Search settings"></div><div class="ldx-list"></div></nav><main class="ldx-main"></main></div></div>`;
     nav = panel.querySelector('.ldx-nav');
     main = panel.querySelector('.ldx-main');
     const close = () => {
       panel.remove();
       panel = null;
       removeEventListener('keydown', esc, true);
+      from?.focus?.();
     };
     const esc = e => {
       if (e.key === 'Escape') {
@@ -3010,6 +3084,7 @@
     main.addEventListener('scroll', () => previewBox.classList.toggle('mini', main.scrollTop > 40), { passive: true });
     document.body.append(panel);
     renderPanel(true);
+    find.focus({ preventScroll: true });
   }
   // isRight: Spicetify gives right-side buttons the class of Spotify's own round action buttons (left ones sit
   // small among the back/forward arrows), so this matches the native top-bar buttons.

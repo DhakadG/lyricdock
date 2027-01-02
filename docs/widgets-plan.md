@@ -16,7 +16,7 @@ data shape now, so the iPhone version can reuse it later.
 > - **JS (`features.js`):** sends only while a widget is placed or a lock-screen option is on.
 > - **Lock screen:** _Lyrics on the lock screen_ puts the sung line in the media session's artist field (option A).
 >   _Show over the lock screen while playing_ uses `setShowWhenLocked` (option C).
-> - **Settings → Screen:** _Widget colours from the cover_.
+> - **Settings → Notifications:** _Widget colours from the cover_.
 > - **Not done:** the Live-Update experiment (option B) and iOS (phase 5). The JSON state already has the shape the
 >   iOS ContentState will use.
 

@@ -4,15 +4,38 @@
 //   all  (default) settings + keys + Spotify sign-in; never this device's own settings (screen, performance, storage, connection: 'local' in the schema)
 //   keys the Spicy Lyrics key, the video key, the Spotify Client ID and the Spotify sign-in only
 //   off  nothing leaves this screen
-// Last writer wins: a screen pulls on start, when it comes back on screen and every 10 min, and pushes 2 s after a
-// change. A screen pushes only once it has pulled, so a fresh one never overwrites the account with its defaults.
+// A screen pulls on start, when it comes back on screen and every 10 min, and pushes 2 s after a
+// change. Every push names the version it read: if another screen saved in between, the account answers with that copy, it
+// is taken in and the push goes again. A screen pushes only once it has pulled, so a fresh one never overwrites the account with its defaults.
 // Spotify turns its refresh token over on each use: every screen pushes the new one, and a screen whose token was
 // turned over elsewhere takes the newer one from here instead of signing out (spotify.js -> Sync.rescue).
 const Sync = (() => {
   const API = 'https://art.lyricdock.losthusky.qzz.io/v1/sync',
-    SEEN = 'dock:syncSeen';
+    SEEN = 'dock:syncSeen',
+    DIRTY = 'dock:syncDirty';
   const KEYS = ['apiKey', 'videoKey', 'spClientId'];
-  let pulled = false,
+  // What was seen and what still waits belongs to one account: another one signing in on this screen starts over, or its
+  // own settings would look old and the first account's (the Spotify sign-in too) would be pushed over them.
+  const WHO = 'dock:syncWho';
+  let who = localStorage.getItem(WHO) || '';
+  const sameAccount = () => {
+    const id = String(Account.user()?.sub || '');
+    if (!id || id === who) return;
+    if (who) {
+      pulled = false;
+      dirty.clear();
+      setDirty();
+      setSeen(0);
+    }
+    who = id;
+    try {
+      localStorage.setItem(WHO, id);
+    } catch (e) {}
+  };
+  // The Spotify sign-in changed here (renewed, signed out) and the account doesn't know yet: its copy is the old one.
+  let ownToken = false;
+  let failed = false, // the last try didn't reach the account
+    pulled = false,
     applying = false,
     pushT = 0,
     busy = null;
@@ -21,6 +44,19 @@ const Sync = (() => {
   const setSeen = v => {
     try {
       localStorage.setItem(SEEN, String(v));
+    } catch (e) {}
+  };
+
+  // Changes the account hasn't got yet (made offline, or the last push failed), by name: kept across restarts, sent as soon
+  // as it can be reached, and never undone by an older copy from there.
+  let dirty = new Set(),
+    sending = []; // on their way now: as protected as the ones still waiting
+  try {
+    dirty = new Set(JSON.parse(localStorage.getItem(DIRTY) || '[]'));
+  } catch (e) {}
+  const setDirty = () => {
+    try {
+      dirty.size ? localStorage.setItem(DIRTY, JSON.stringify([...dirty])) : localStorage.removeItem(DIRTY);
     } catch (e) {}
   };
 
@@ -49,7 +85,7 @@ const Sync = (() => {
       body: body && JSON.stringify(body),
       cache: 'no-store',
     }).catch(() => null);
-    return r?.ok ? r.json().catch(() => null) : null;
+    return r?.ok || r?.status === 409 ? r.json().catch(() => null) : null;
   }
 
   function apply(remote) {
@@ -61,12 +97,16 @@ const Sync = (() => {
       for (const k of Object.keys(s))
         if (
           allowed.has(k) &&
+          !dirty.has(k) &&
+          !dirty.has('*') &&
+          !sending.includes(k) &&
+          !sending.includes('*') &&
           k in Settings.defaults &&
           typeof s[k] === typeof Settings.defaults[k] &&
           Settings.S[k] !== s[k]
         )
           Settings.set(k, s[k], false);
-      if (d.spotify?.refresh) Web.adopt(d.spotify);
+      if (d.spotify?.refresh && !ownToken) Web.adopt(d.spotify);
       Settings.render();
     } finally {
       applying = false;
@@ -76,24 +116,55 @@ const Sync = (() => {
 
   async function pull() {
     if (scope() === 'off' || !Account.user()) return false;
+    sameAccount();
     const r = await call('GET');
+    failed = !r;
     if (!r) return false;
     pulled = true;
     if (r.v > seen() && r.data) apply(r);
     else if (!r.v) push(); // first screen on this account: it seeds the account
+    if (dirty.size) push();
     return true;
   }
   function push() {
     clearTimeout(pushT);
     pushT = setTimeout(async () => {
+      sameAccount();
       if (!pulled || scope() === 'off') return;
-      const v = Math.max(Date.now(), seen() + 1);
-      const r = await call('PUT', { v, data: pack() });
-      if (r?.v) setSeen(r.v);
+      if (sending.length) return push(); // one at a time
+      sending = [...dirty];
+      dirty.clear(); // (a change made while this is on its way counts as new)
+      // What another screen saved since the last look comes in first: everything goes out below, so it would be undone.
+      let at = await call('GET').catch(() => null),
+        r = null,
+        token = '';
+      for (let i = 0; at && i < 4; i++) {
+        if (at.data && at.v > seen()) apply(at);
+        const data = pack();
+        token = data.spotify?.refresh;
+        r = await call('PUT', { base: at.v, v: Math.max(Date.now(), at.v + 1), data }).catch(() => null);
+        if (!r?.error) break;
+        at = r; // another screen was faster: its copy came back
+        r = null;
+      }
+      failed = !r?.v;
+      if (r?.v) {
+        setSeen(Math.max(seen(), r.v));
+        if (token === Web.syncToken()?.refresh) ownToken = false;
+      } else sending.forEach(k => dirty.add(k)); // pull() sends them, once the account answers
+      sending = [];
+      setDirty();
     }, 2000);
   }
-  const changed = () => {
-    if (!applying && pulled) push();
+  const changed = k => {
+    if (applying) return;
+    if (!k) ownToken = true;
+    if (!pulled && !seen()) return; // (a screen that never synced has nothing the account should take)
+    if (k) {
+      dirty.add(k);
+      setDirty();
+    }
+    if (pulled) push();
   };
 
   // Spotify said invalid_grant: another screen used (and so replaced) the refresh token. The newest one is pushed
@@ -104,10 +175,8 @@ const Sync = (() => {
       await new Promise(r => setTimeout(r, wait));
       const r = await call('GET');
       const t = r?.data?.spotify;
-      if (t?.refresh && t.refresh !== old) {
-        setSeen(Math.max(seen(), r.v));
-        return t;
-      }
+      // (only the sign-in is taken: the settings that came with it still count as unseen, for the next pull)
+      if (t?.refresh && t.refresh !== old) return t;
     }
     return null;
   }
@@ -116,8 +185,9 @@ const Sync = (() => {
     // the miniplayer is this same screen
     Settings.onChange(k => {
       if (k === 'syncScope') {
+        window.Web?.share();
         if (Settings.S.syncScope !== 'off') pull().then(push);
-      } else changed();
+      } else changed(k);
     });
     // Signed in a moment after start (web: the cookie buys the app token), so keep trying until the first pull lands.
     const first = setInterval(async () => {
@@ -125,20 +195,26 @@ const Sync = (() => {
       if (await pull()) clearInterval(first);
     }, 2000);
     setInterval(pull, 10 * 60000);
+    setInterval(() => pulled && dirty.size && pull(), 60000);
+    addEventListener('online', () => pulled && dirty.size && pull());
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && pulled) pull();
     });
   }
   return {
     pull,
-    push: changed,
+    push: () => changed(),
     rescue,
     status: () =>
       scope() === 'off'
         ? 'Off'
-        : pulled
-          ? `Synced${seen() ? ` · ${new Date(seen()).toLocaleString()}` : ''}`
-          : 'Waiting for sign-in',
+        : !Account.user()
+          ? 'Waiting for sign-in'
+          : failed
+            ? "Can't reach your account right now - changes are sent once it answers"
+            : pulled
+              ? `Synced${seen() ? ` · ${new Date(seen()).toLocaleString()}` : ''}`
+              : 'Connecting…',
   };
 })();
 window.Sync = Sync;

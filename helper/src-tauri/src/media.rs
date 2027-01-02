@@ -1,6 +1,7 @@
 // What plays on this PC, for the LyricDock screens: Windows' media sessions (SMTC) - Apple Music, YouTube Music in a
 // browser, VLC, anything that shows in the volume flyout. Spotify is left out: the extension (the bridge) has it better.
-// Served next to the relay (relay.rs), on the same port and with the same Origin rules:
+// Served next to the relay (relay.rs), on the same port and with the same Origin rules, and only to those who name this
+// helper's key (?k=, relay.rs key()):
 //   GET  /media/ws         WebSocket: {"type":"track",...} on a change, {"type":"pos",...} every second
 //   GET  /media/art/<n>    the cover of the song in the last track message
 //   POST /media/cmd        {"cmd":"toggle"|"next"|"prev"|"seek","ms":n}
@@ -66,6 +67,9 @@ fn start() {
         let mut gone: Option<Instant> = None; // since when the followed session is missing
         loop {
             if let Ok(all) = mgr.GetSessions() {
+                let all: Vec<Session> = all.into_iter().collect();
+                // (a player that closed and came back is a new session: watched anew)
+                watched.retain(|id| all.iter().any(|s| app_id(s) == *id));
                 for s in all {
                     if watched.insert(app_id(&s)) {
                         let _ = s.MediaPropertiesChanged(&poke!());
@@ -365,7 +369,7 @@ pub fn ws(s: std::net::TcpStream) -> std::io::Result<()> {
             Err(RecvTimeoutError::Timeout) => r#"{"type":"keepalive"}"#.to_string(),
             Err(_) => break,
         };
-        if ws.send(Message::text(m)).is_err() {
+        if crate::relay::stopping() || ws.send(Message::text(m)).is_err() {
             break;
         }
     }

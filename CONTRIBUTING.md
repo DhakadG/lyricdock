@@ -16,13 +16,16 @@ Thanks for helping. LyricDock is three small pieces: a Spicetify extension (`ext
 
 ## Building
 
-| What                              | How                                                                                                                                         |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Android app                       | `./scripts/build-apk.ps1` (no Gradle needed; uses `ANDROID_HOME` or `.tools/sdk`). `./scripts/deploy.ps1` builds and installs over USB adb. |
-| Extension (development)           | `./scripts/install-extension.ps1 -Dev` installs `extension/dock-bridge.js` directly (no auto-updates), then `spicetify apply`.              |
-| Helper                            | `cd helper/src-tauri && cargo build --release`                                                                                              |
-| Page preview in a desktop browser | `./scripts/preview.ps1`                                                                                                                     |
-| Formatting                        | `npm install` once, then `npm run format` before committing (Prettier, google-java-format, PSScriptAnalyzer, rustfmt; layout only).         |
+| What                                   | How                                                                                                                                                                  |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Android app                            | `./scripts/build-apk.ps1` (no Gradle needed; uses `ANDROID_HOME` or `.tools/sdk`). `./scripts/deploy.ps1` builds and installs over USB adb.                          |
+| Beta on your own phone                 | `./scripts/beta.ps1 -Version 1.8.38` on the release PC, phone on USB: the real app, updated in place, not published.                                                 |
+| Side-by-side beta (Linux)              | `scripts/build-test-apk.sh 1.8.35 out.apk` makes "LyricDock Test", installable next to the real app. `scripts/check-apk.py` checks any APK for what Android refuses. |
+| Song changes against a pretend Spotify | `node scripts/sync-test.cjs` (needs Playwright): slow answers, dropped skips, a queue changed elsewhere.                                                             |
+| Extension (development)                | `./scripts/install-extension.ps1 -Dev` installs `extension/dock-bridge.js` directly (no auto-updates), then `spicetify apply`.                                       |
+| Helper                                 | `cd helper/src-tauri && cargo build --release`                                                                                                                       |
+| Page preview in a desktop browser      | `./scripts/preview.ps1`                                                                                                                                              |
+| Formatting                             | `npm install` once, then `npm run format` before committing (Prettier, google-java-format, PSScriptAnalyzer, rustfmt; layout only).                                  |
 
 The Java side uses no inner, anonymous or lambda classes (the Gradle-free `d8` step), so every callback is a small top-level class (`UiOp`, `MediaCb`, …).
 
@@ -33,7 +36,7 @@ The Java side uses no inner, anonymous or lambda classes (the Gradle-free `d8` s
 ## Pull requests
 
 - One topic per PR; describe what you tested and on which device / Spotify version.
-- CI (`.github/workflows/build.yml`) syntax-checks the JavaScript and builds the APK.
+- CI (`.github/workflows/build.yml`) syntax-checks the JavaScript, runs the tests in `tests/` (all but `sso.test.mjs`, which needs the private key) and builds the APK.
 - Releases are cut by the maintainer with `./scripts/release.ps1 -Version x.y.z` (bumps every version, tags, uploads the APK and helper).
 
 By contributing you agree that your contribution is licensed under the AGPL-3.0, like the rest of the project.

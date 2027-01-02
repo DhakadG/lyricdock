@@ -1,7 +1,8 @@
 # Gradle-free APK build: aapt2 + javac + d8 + zipalign + apksigner. No Gradle daemon needed.
 #   ./scripts/build-apk.ps1            development build: debuggable (WebView inspection + the adb link)
 #   ./scripts/build-apk.ps1 -Release   what users get (release.ps1): not debuggable, no adb link
-param([switch]$Release)
+#   -Version 1.8.38            this version instead of extension/version.json's (beta.ps1)
+param([switch]$Release, [string]$Version)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$root\.tools\sdk" }
@@ -12,8 +13,8 @@ $out = "$root\android\build\lite"
 # Runtime deps: reuse Gradle's cache if this machine has one, else fetch from Maven Central once.
 $libDir = "$root\.tools\libs"
 $libs = foreach ($d in @(
-        @{ g = 'org/java-websocket'; a = 'Java-WebSocket'; v = '1.5.7' },
-        @{ g = 'org/slf4j'; a = 'slf4j-api'; v = '2.0.6' })) {
+        @{ g = 'org/java-websocket'; a = 'Java-WebSocket'; v = '1.5.7'; sha = '28d8392a882660e636603c0a72d3e1ed5da1993210214645754e93655c0d806a' },
+        @{ g = 'org/slf4j'; a = 'slf4j-api'; v = '2.0.6'; sha = '2f2a92d410b268139d7d63b75ed25e21995cfe4100c19bf23577cfdbc8077bda' })) {
     $name = "$($d.a)-$($d.v).jar"
     $cached = Get-ChildItem "$env:USERPROFILE\.gradle\caches\modules-2\files-2.1" -Recurse -Filter $name -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cached) { $cached.FullName; continue }
@@ -21,6 +22,8 @@ $libs = foreach ($d in @(
     if (-not (Test-Path "$libDir\$name")) {
         Invoke-WebRequest "https://repo1.maven.org/maven2/$($d.g)/$($d.a)/$($d.v)/$name" -OutFile "$libDir\$name"
     }
+    # It goes into the app: only the file that was looked at.
+    if ((Get-FileHash "$libDir\$name" -Algorithm SHA256).Hash -ne $d.sha) { throw "$name has a wrong checksum: delete it from $libDir and build again" }
     "$libDir\$name"
 }
 
@@ -38,6 +41,7 @@ New-Item -ItemType Directory "$out\gen", "$out\classes" | Out-Null
 # Package name + version into the manifest. One version for everything: extension/version.json.
 $vj = Get-Content "$root\extension\version.json" -Raw | ConvertFrom-Json
 $ver = if ($vj.beta -and [version]$vj.beta -gt [version]$vj.version) { $vj.beta } else { $vj.version } # a beta build carries the beta version
+if ($Version) { $ver = $Version }
 $parts = $ver.Split('.') | ForEach-Object { [int]$_ }
 $code = $parts[0] * 10000 + $parts[1] * 100 + $parts[2]
 $manifest = (Get-Content "$app\AndroidManifest.xml" -Raw) -replace '<manifest\s', "<manifest package=`"com.you.lyricdock`" android:versionCode=`"$code`" android:versionName=`"$ver`" "
@@ -49,8 +53,8 @@ Set-Content "$out\AndroidManifest.xml" $manifest
 if ($LASTEXITCODE) { throw 'aapt2 link failed' }
 
 $src = @(Get-ChildItem "$app\java", "$out\gen" -Recurse -Filter *.java | ForEach-Object FullName)
-# -g: with javac's default debug info, d8 8.x NPEs on the inner classes.
-javac -nowarn -g -source 8 -target 8 -bootclasspath $jar -cp ($libs -join ';') -d "$out\classes" @src 2>&1 | Where-Object { $_ -notmatch 'warning' }
+# -g and -parameters: without them d8 8.x NPEs on inner classes and, from JDK 21, on unnamed synthetic parameters.
+javac -nowarn -g -parameters -source 8 -target 8 -bootclasspath $jar -cp ($libs -join ';') -d "$out\classes" @src 2>&1 | Where-Object { $_ -notmatch 'warning' }
 if ($LASTEXITCODE) { throw 'javac failed' }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem

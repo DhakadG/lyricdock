@@ -17,6 +17,7 @@ import android.provider.Settings;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -32,7 +33,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 // Also the UI-thread Runnable that hands queued bridge messages to the page, and the insets
 // listener
 // (no inner/anonymous classes - see DockServer).
-public class MainActivity extends Activity implements Runnable, View.OnApplyWindowInsetsListener {
+public class MainActivity extends Activity
+        implements Runnable, View.OnApplyWindowInsetsListener, ValueCallback<String> {
     WebView web;
     FrameLayout root;
     DockServer server;
@@ -40,18 +42,21 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
     static volatile MainActivity current; // for MediaReceiver (notification buttons)
     static volatile boolean volKeys = true;
     android.net.wifi.WifiManager.WifiLock wifiLock;
+    LoginClient login; // Spotify's sign-in page, while it is up
     boolean dev;
+    volatile boolean shown; // on screen: onStart .. onStop
+    private long rebuiltAt;
 
     // Called on the server thread.
     void deliver(String msg) {
         inbox.add(msg);
-        web.post(this);
+        root.post(this);
     }
 
     // Messages arrive from the network: pass them as a quoted string, never as raw JS.
     @Override
     public void run() {
-        for (String m; (m = inbox.poll()) != null; )
+        for (String m; web != null && (m = inbox.poll()) != null; )
             web.evaluateJavascript("dock(JSON.parse(" + JSONObject.quote(m) + "))", null);
     }
 
@@ -93,8 +98,7 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
             @SuppressWarnings("deprecation")
             int mode = android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF;
             wifiLock = wm.createWifiLock(mode, "lyricdock:link");
-            wifiLock.setReferenceCounted(false);
-            wifiLock.acquire();
+            wifiLock.setReferenceCounted(false); // held while the dock is on screen: onStart / onStop
         } catch (Exception ignored) {
         }
         if (dev) {
@@ -229,7 +233,16 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
 
     @JavascriptInterface
     public void phoneCmd(String c, double arg) {
-        PlayerWatch.cmd(c, arg);
+        PlayerWatch.cmd(c, (long) arg);
+    }
+
+    // To a song in the player's queue. Its id comes as text: a JS number can't hold every long.
+    @JavascriptInterface
+    public void phoneSkip(String qid) {
+        try {
+            PlayerWatch.cmd("skipTo", Long.parseLong(qid));
+        } catch (NumberFormatException ignored) {
+        }
     }
 
     @JavascriptInterface
@@ -302,6 +315,20 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
         return true;
     }
 
+    // A link on the page (account.js): only to the few sites the app links to. false = not opened here.
+    @JavascriptInterface
+    public boolean openPage(String url) {
+        if (url == null
+                || url.length() > 300
+                || !url.matches(
+                        "https://(lyricdock\\.losthusky\\.qzz\\.io|developer\\.spotify\\.com|github\\.com/DhakadG)(/.*)?"))
+            return false;
+        Intent v = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
+        if (isOwner() || v.resolveActivity(getPackageManager()) == null) return false;
+        runOnUiThread(new UiOp(this, UiOp.OPEN_URL, 0, url));
+        return true;
+    }
+
     void openBrowser(String url) {
         // Kiosk mode pins the dock (lock task), which would keep the browser from opening: unpin
         // while signing in.
@@ -316,7 +343,7 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
                     new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Exception e) {
-            web.evaluateJavascript("window.Account&&Account.noBrowser()", null);
+            if (web != null) web.evaluateJavascript("window.Account&&Account.noBrowser()", null);
         }
     }
 
@@ -335,14 +362,75 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
                 new PageClient()); // serves the music-video wrapper page; recovers a dead renderer
         web.setWebChromeClient(chrome = new ChromeClient(this)); // the microphone, for listen.js
         web.setBackgroundColor(0xFF000000);
-        web.addJavascriptInterface(
-                this,
-                "Dock"); // page -> PC (prev/play/next/seek); only @JavascriptInterface methods are
-        // exposed
+        // page -> app: this class's @JavascriptInterface methods, for our own page only (DockGate)
+        String key = java.util.UUID.randomUUID().toString();
+        web.addJavascriptInterface(new DockGate(this, key), "DockGate");
         web.setOnApplyWindowInsetsListener(this);
         root.addView(web, 0);
-        web.loadUrl("file:///android_asset/index.html");
+        web.loadUrl("file:///android_asset/index.html#k=" + key);
         web.requestApplyInsets();
+        priority();
+    }
+
+    // ---- Off screen the page goes. It is a whole browser, by far the biggest part of the app in memory, and a dozen clocks
+    // in it woke the phone every second. What is left is small and does its work alone: the notification with the lyrics
+    // (MediaNotif.phone), the car (CarService). onStart builds the page again.
+    static final int LOOK_MS = 30000;
+    private final UiOp spareOp = new UiOp(this, UiOp.SPARE, 0, null);
+    private long hiddenAt;
+    private volatile boolean busy = true; // the page does something nobody else can: features.js says so
+    volatile boolean notif; // Settings -> Media notification, and how it shows the lyrics: as the page last said
+    volatile int notifLine;
+    volatile long notifDelay;
+
+    @JavascriptInterface
+    public void pageBusy(boolean on) {
+        busy = on;
+        runOnUiThread(new UiOp(this, UiOp.PRIORITY, 0, null));
+    }
+
+    // Short of memory, Android may take a hidden page that isn't needed before the music or the map. (Main thread.)
+    void priority() {
+        if (web != null)
+            web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !busy || CarService.token() != null);
+    }
+
+    // Every half minute while the page is hidden: can it go?
+    void spare() {
+        if (shown || web == null || isDestroyed()) return;
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(m);
+        boolean car = CarService.token() != null && getSharedPreferences("car", MODE_PRIVATE).getBoolean("light", true);
+        long away = android.os.SystemClock.elapsedRealtime() - hiddenAt;
+        boolean longer = away >= (car || am.isLowRamDevice() ? 60000 : 5 * 60000);
+        if (login == null && !NativeEar.running() && (m.lowMemory || longer) && (car || !busy)) dropPage();
+        else {
+            root.removeCallbacks(spareOp);
+            root.postDelayed(spareOp, LOOK_MS);
+        }
+    }
+
+    void dropPage() {
+        WebView w = web;
+        if (w == null || shown) return;
+        web = null;
+        inbox.clear();
+        root.removeView(w);
+        try {
+            w.destroy();
+        } catch (Exception ignored) {
+        }
+        NowPlaying.stopped(this);
+        MediaNotif.phone(this, true);
+    }
+
+    // The page was taken away while it was needed: back after a moment, but not over and over (that is what a phone short
+    // of memory can't use).
+    void rebuild() {
+        if (web != null || isDestroyed() || shown || CarService.token() != null) return;
+        makeWeb();
+        root.postDelayed(spareOp, LOOK_MS);
     }
 
     // The page's renderer process died (out of memory, a GPU driver fault...). Left alone, Android
@@ -352,7 +440,17 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
     // the bridge reconnects and the song comes back within a few seconds.
     void rendererGone(WebView dead, boolean crashed) {
         if (dead != web) return;
-        CrashLog.note(this, "renderer " + (crashed ? "crashed" : "was killed for memory"));
+        if (crashed || shown) CrashLog.note(this, "renderer " + (crashed ? "crashed" : "was killed for memory"));
+        boolean needed = busy;
+        if (!shown) {
+            dropPage();
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (needed && (rebuiltAt == 0 || now - rebuiltAt > 15 * 60000)) {
+                rebuiltAt = now;
+                root.postDelayed(new UiOp(this, UiOp.REBUILD, 0, null), 20000);
+            }
+            return;
+        }
         root.removeView(dead);
         try {
             dead.destroy();
@@ -422,32 +520,98 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
         runOnUiThread(new UiOp(this, UiOp.WAKE, 0, null));
     }
 
+    // The media notification: {id, title, artist, album, art, playing, pos, dur, line: 0 off / 1 big text / 2 under the
+    // song, delay}; no title = take it away. Sent when any of it changes, not for every lyric line (MediaNotif).
     @JavascriptInterface
-    public void media(String title, String artist, String art, boolean playing) {
+    public void mediaSong(String json) {
+        CarSong s = new CarSong();
+        int line = 0;
+        long delay = 0;
+        try {
+            JSONObject o = new JSONObject(json);
+            s.id = o.optString("id");
+            s.title = o.optString("title");
+            s.artist = o.optString("artist");
+            s.album = o.optString("album");
+            s.artUrl = o.optString("art");
+            s.playing = o.optBoolean("playing");
+            s.pos = o.optLong("pos");
+            s.dur = o.optLong("dur");
+            s.at = android.os.SystemClock.elapsedRealtime();
+            line = o.optInt("line");
+            delay = o.optLong("delay");
+            notif = o.optBoolean("on", true);
+            notifLine = line;
+            notifDelay = delay;
+        } catch (Exception e) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 33
-                && title != null
-                && !title.isEmpty()
+                && !s.title.isEmpty()
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
                         != PackageManager.PERMISSION_GRANTED
                 && !askedNotif) {
             askedNotif = true;
             requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
         }
-        new Thread(new MediaNotif(this, title, artist, art, playing)).start();
+        MediaNotif.set(this, s, line, delay);
+    }
+
+    // The lyrics on screen ([{t, e, s, w}]) for the media notification and the car.
+    @JavascriptInterface
+    public void songLyrics(String id, String title, String artist, String json) {
+        if (id != null && title != null && artist != null && json != null) CarLyrics.fromPage(id, title, artist, json);
+    }
+
+    // Settings -> Romanization, kept for the car: there the page is usually not running.
+    @JavascriptInterface
+    public void carRoman(String mode) {
+        if (mode == null || !mode.matches("[a-z]{1,10}")) return;
+        getSharedPreferences("car", MODE_PRIVATE).edit().putString("roman", mode).apply();
+        CarService.poke(false);
+    }
+
+    // What the lyrics sources need, kept for when this page is closed (CarSources).
+    @JavascriptInterface
+    public void carSources(String json) {
+        if (json != null && json.length() < 20000) CarSources.keep(this, json);
+    }
+
+    // The Spotify sign-in, shared with the car (SpotifyApi): the page's to it, and one refreshed there back.
+    @JavascriptInterface
+    public void spotifyKeep(String json) {
+        if (json != null) SpotifyApi.keep(this, json);
+    }
+
+    @JavascriptInterface
+    public String spotifyTake() {
+        return SpotifyApi.take(this);
+    }
+
+    @JavascriptInterface
+    public String phoneQueue() {
+        return PlayerWatch.queueJson();
+    }
+
+    void mediaSeek(long ms) {
+        if (web == null) PlayerWatch.cmd("seek", ms);
+        else runOnUiThread(new UiOp(this, UiOp.JS, 0, "window.mediaCmd&&mediaCmd('seek'," + Math.max(0, ms) + ")"));
     }
 
     private boolean askedNotif;
 
-    // Notification / lock-screen / headset buttons -> the page. Only the three known commands pass.
+    // Notification / lock-screen / headset buttons -> the page. Only the known commands pass.
     void mediaCmd(String cmd) {
-        if ("toggle".equals(cmd) || "next".equals(cmd) || "prev".equals(cmd))
-            runOnUiThread(new UiOp(this, UiOp.JS, 0, "window.mediaCmd&&mediaCmd('" + cmd + "')"));
+        if (cmd == null || !cmd.matches("toggle|play|pause|next|prev")) return;
+        // (the page is gone: the player on this phone does it)
+        if (web == null) PlayerWatch.cmd(cmd, 0);
+        else runOnUiThread(new UiOp(this, UiOp.JS, 0, "window.mediaCmd&&mediaCmd('" + cmd + "')"));
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
-        if (volKeys && (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+        if (volKeys && web != null && (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN)
                 web.evaluateJavascript(
                         "window.volKey&&volKey(" + (k == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1) + ")",
@@ -622,7 +786,7 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
                         rc[1] / d,
                         rc[2] / d,
                         rc[3] / d);
-        web.evaluateJavascript("window.setInsets&&setInsets(" + insetsJson + ")", null);
+        if (web != null) web.evaluateJavascript("window.setInsets&&setInsets(" + insetsJson + ")", null);
         return in;
     }
 
@@ -664,13 +828,60 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
         }
     }
 
+    // Back closes what is open on the page (features.js dockBack); with nothing open the dock goes to the background. It
+    // used to end the app, also from inside Settings.
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (login != null) login.back();
+        else if (web != null) web.evaluateJavascript("!!(window.dockBack&&dockBack())", this);
+    }
+
+    @Override
+    public void onReceiveValue(String closed) {
+        if (!"true".equals(closed) && !isOwner()) moveTaskToBack(true);
+    }
+
+    boolean overLock; // "Show over the lock screen while playing" (UiOp)
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        shown = true;
+        if (web == null) makeWeb();
+        PlayerWatch.look(); // where the song is now, not four seconds ago
+        try {
+            if (wifiLock != null) wifiLock.acquire();
+        } catch (Exception ignored) {
+        }
+    }
+
+    // Off screen: the Wi-Fi may nap again (it cost battery all day with the app merely open), and a song that woke the
+    // screen (UiOp.WAKE) no longer puts the dock in front of the lock.
+    @Override
+    protected void onStop() {
+        super.onStop();
+        shown = false;
+        hiddenAt = android.os.SystemClock.elapsedRealtime();
+        root.removeCallbacks(spareOp);
+        root.postDelayed(spareOp, LOOK_MS);
+        try {
+            if (wifiLock != null) wifiLock.release();
+        } catch (Exception ignored) {
+        }
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(overLock);
+            setTurnScreenOn(false);
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         Reopen.clear(this); // back on screen: the "tap to reopen" notification has done its job
         if (web != null)
             web.evaluateJavascript(
-                    "window.Settings&&Settings.render&&Settings.render()",
+                    "document.body.classList.contains('settings-open')&&window.Settings&&Settings.render()",
                     null); // e.g. back from granting "Reopen by itself"
         applyBars();
         if (isOwner()) startLockTask();
@@ -687,7 +898,18 @@ public class MainActivity extends Activity implements Runnable, View.OnApplyWind
             if (server != null) server.stop(500);
         } catch (Exception ignored) {
         }
-        if (current == this) current = null;
+        if (current == this) {
+            current = null;
+            MediaNotif.set(this, new CarSong(), 0, 0); // its buttons would do nothing from now on
+            NowPlaying.stopped(this);
+        }
+        shown = false;
+        // The page would go on running without a screen, next to the new one's: both renewing the same Spotify sign-in.
+        try {
+            root.removeView(web);
+            web.destroy();
+        } catch (Exception ignored) {
+        }
         try {
             if (wifiLock != null) wifiLock.release();
         } catch (Exception ignored) {

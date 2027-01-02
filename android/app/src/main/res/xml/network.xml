@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!-- Unencrypted connections go to addresses in numbers only: the LyricDock Helper and Spotify on the home network, whose
+     certificates nobody could check. Android can't name a range of addresses, so it is said the other way round: every
+     named host needs https. (Each entry covers everything under that ending.) -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">com</domain>
+        <domain includeSubdomains="true">net</domain>
+        <domain includeSubdomains="true">org</domain>
+        <domain includeSubdomains="true">io</domain>
+        <domain includeSubdomains="true">app</domain>
+        <domain includeSubdomains="true">dev</domain>
+        <domain includeSubdomains="true">xyz</domain>
+        <domain includeSubdomains="true">co</domain>
+        <domain includeSubdomains="true">me</domain>
+        <domain includeSubdomains="true">tv</domain>
+        <domain includeSubdomains="true">fm</domain>
+        <domain includeSubdomains="true">ai</domain>
+        <domain includeSubdomains="true">gg</domain>
+        <domain includeSubdomains="true">cc</domain>
+        <domain includeSubdomains="true">info</domain>
+        <domain includeSubdomains="true">biz</domain>
+        <domain includeSubdomains="true">online</domain>
+        <domain includeSubdomains="true">site</domain>
+        <domain includeSubdomains="true">cloud</domain>
+        <domain includeSubdomains="true">page</domain>
+        <domain includeSubdomains="true">link</domain>
+        <domain includeSubdomains="true">live</domain>
+        <domain includeSubdomains="true">music</domain>
+        <domain includeSubdomains="true">audio</domain>
+        <domain includeSubdomains="true">in</domain>
+        <domain includeSubdomains="true">uk</domain>
+        <domain includeSubdomains="true">us</domain>
+        <domain includeSubdomains="true">eu</domain>
+        <domain includeSubdomains="true">de</domain>
+        <domain includeSubdomains="true">fr</domain>
+        <domain includeSubdomains="true">es</domain>
+        <domain includeSubdomains="true">it</domain>
+        <domain includeSubdomains="true">nl</domain>
+        <domain includeSubdomains="true">se</domain>
+        <domain includeSubdomains="true">pl</domain>
+        <domain includeSubdomains="true">cz</domain>
+        <domain includeSubdomains="true">at</domain>
+        <domain includeSubdomains="true">ch</domain>
+        <domain includeSubdomains="true">be</domain>
+        <domain includeSubdomains="true">dk</domain>
+        <domain includeSubdomains="true">no</domain>
+        <domain includeSubdomains="true">fi</domain>
+        <domain includeSubdomains="true">ie</domain>
+        <domain includeSubdomains="true">pt</domain>
+        <domain includeSubdomains="true">ru</domain>
+        <domain includeSubdomains="true">ua</domain>
+        <domain includeSubdomains="true">tr</domain>
+        <domain includeSubdomains="true">br</domain>
+        <domain includeSubdomains="true">mx</domain>
+        <domain includeSubdomains="true">ar</domain>
+        <domain includeSubdomains="true">ca</domain>
+        <domain includeSubdomains="true">au</domain>
+        <domain includeSubdomains="true">nz</domain>
+        <domain includeSubdomains="true">jp</domain>
+        <domain includeSubdomains="true">kr</domain>
+        <domain includeSubdomains="true">cn</domain>
+        <domain includeSubdomains="true">hk</domain>
+        <domain includeSubdomains="true">tw</domain>
+        <domain includeSubdomains="true">sg</domain>
+        <domain includeSubdomains="true">id</domain>
+        <domain includeSubdomains="true">my</domain>
+        <domain includeSubdomains="true">th</domain>
+        <domain includeSubdomains="true">vn</domain>
+        <domain includeSubdomains="true">ph</domain>
+        <domain includeSubdomains="true">pk</domain>
+        <domain includeSubdomains="true">bd</domain>
+        <domain includeSubdomains="true">lk</domain>
+        <domain includeSubdomains="true">np</domain>
+        <domain includeSubdomains="true">ae</domain>
+        <domain includeSubdomains="true">sa</domain>
+        <domain includeSubdomains="true">za</domain>
+        <domain includeSubdomains="true">ng</domain>
+        <domain includeSubdomains="true">ke</domain>
+        <domain includeSubdomains="true">eg</domain>
+        <domain includeSubdomains="true">il</domain>
+        <domain includeSubdomains="true">ir</domain>
+        <domain includeSubdomains="true">coffee</domain>
+        <domain includeSubdomains="true">rocks</domain>
+    </domain-config>
+</network-security-config>

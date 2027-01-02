@@ -7,6 +7,8 @@ const Api = (() => {
     TTL = 7 * 864e5,
     MAX = 60;
   const waiting = new Map(); // id -> [resolve]
+  const none = new Map(); // id -> when the server said it has no lyrics: not asked again for 10 minutes
+  let limitAt = -1e9; // the rate-limit notice, last shown
   let cache = {};
   try {
     cache = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -34,6 +36,7 @@ const Api = (() => {
     if (!enabled() || !/^[A-Za-z0-9]{22}$/.test(id || '')) return Promise.resolve(null);
     const hit = cache[id];
     if (hit) return Promise.resolve(hit.lyr);
+    if (performance.now() - (none.get(id) ?? -1e9) < 600000) return Promise.resolve(null);
     if (waiting.has(id)) return new Promise(r => waiting.get(id).push(r));
     return new Promise(r => {
       waiting.set(id, [r]);
@@ -72,18 +75,32 @@ const Api = (() => {
       }
     }
     Api.lastStatus = m.status;
-    if (m.status === 429) notice('Spicy Lyrics API is rate-limiting - using other lyrics sources for now');
-    else if ((m.status === 401 || m.status === 403) && own())
-      notice('Spicy Lyrics API key was refused - check it in Settings → Advanced');
+    if (m.status === 404) {
+      none.set(m.id, performance.now());
+      if (none.size > 100) none.delete(none.keys().next().value);
+    }
+    if (m.status === 429) {
+      if (performance.now() - limitAt > 3600000) {
+        limitAt = performance.now(); // once an hour, not at every song
+        notice('Spicy Lyrics API is rate-limiting - using other lyrics sources for now');
+      }
+    } else if ((m.status === 401 || m.status === 403) && own())
+      notice('Spicy Lyrics API key was refused - check it in Settings → Lyrics sources');
     done(m.id, lyr);
   }
 
   // NetEase / QQ Music / Kugou by name (web/src/cnlyrics.js on LyricDock's server): every version found, in the shape
   // collect() takes (the first, with the rest as alts). Once per song; never rejects.
   const found = new Map(); // title|artist|length -> Promise
+  const query = t => new URLSearchParams({ t: t.title, a: t.artist, d: Math.round(t.dur || 0) });
+  // "Try again" on a song without lyrics: what was said about it before doesn't count.
+  function forget(t) {
+    none.delete(t.id);
+    found.delete(query(t).toString());
+  }
   function find(t) {
     if (!(window.LYRICDOCK_WEB || window.Account?.user()) || !t?.title || !t?.artist) return Promise.resolve(null);
-    const q = new URLSearchParams({ t: t.title, a: t.artist, d: Math.round(t.dur || 0) }),
+    const q = query(t),
       k = q.toString();
     if (!found.has(k)) {
       const c = new AbortController(),
@@ -104,5 +121,5 @@ const Api = (() => {
     return found.get(k);
   }
 
-  return { get, find, onResponse, enabled, lastStatus: null };
+  return { get, find, forget, onResponse, enabled, lastStatus: null };
 })();

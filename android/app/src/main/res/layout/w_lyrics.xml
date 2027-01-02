@@ -72,30 +72,30 @@
             </LinearLayout>
             <ImageButton
         android:id="@+id/w_prev"
-        android:layout_width="34dp"
+        android:layout_width="40dp"
         android:layout_height="match_parent"
         android:background="@null"
-        android:src="@android:drawable/ic_media_previous"
+        android:src="@drawable/w_prev"
         android:tint="#FFFFFF"
         android:scaleType="center"
         android:contentDescription="Previous"
       />
             <ImageButton
         android:id="@+id/w_play"
-        android:layout_width="38dp"
+        android:layout_width="42dp"
         android:layout_height="match_parent"
         android:background="@null"
-        android:src="@android:drawable/ic_media_play"
+        android:src="@drawable/w_play"
         android:tint="#FFFFFF"
         android:scaleType="center"
         android:contentDescription="Play or pause"
       />
             <ImageButton
         android:id="@+id/w_next"
-        android:layout_width="34dp"
+        android:layout_width="40dp"
         android:layout_height="match_parent"
         android:background="@null"
-        android:src="@android:drawable/ic_media_next"
+        android:src="@drawable/w_next"
         android:tint="#FFFFFF"
         android:scaleType="center"
         android:contentDescription="Next"

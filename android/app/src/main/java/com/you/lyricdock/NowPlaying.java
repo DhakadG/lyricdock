@@ -6,7 +6,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
@@ -21,9 +20,6 @@ import android.widget.RemoteViews;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 
 // Home-screen widgets (docs/widgets-plan.md). The page pushes the shared now-playing state
 // (Dock.nowPlaying, JSON:
@@ -44,6 +40,8 @@ final class NowPlaying implements Runnable {
             glow; // glow: the blurred, saturated cover behind the widget (the app's dynamic
                   // background)
     private static boolean busy;
+    private static String kept = "", keptFor = ""; // the last state, and what was last written to storage
+    private static long artRetryAt; // the cover couldn't be had: try again from then on, 0 = it is there
     private final Context ctx;
 
     private NowPlaying(Context ctx) {
@@ -59,17 +57,58 @@ final class NowPlaying implements Runnable {
         new Thread(new NowPlaying(ctx.getApplicationContext()), "widgets").start();
     }
 
+    private static String last(Context ctx) {
+        synchronized (NowPlaying.class) {
+            if (!kept.isEmpty()) return kept;
+        }
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}");
+    }
+
+    // Written to storage with a new song, play and pause: not with every line that is sung.
+    private void keep(String json, JSONObject s) {
+        String k = s.optString("id") + '\n' + s.optBoolean("playing") + '\n' + s.optString("art");
+        synchronized (NowPlaying.class) {
+            kept = json;
+            if (k.equals(keptFor)) return;
+            keptFor = k;
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply();
+    }
+
     // Placed, resized, launcher restarted, phone rebooted: draw the last known state in full.
     static void redraw(Context ctx) {
         synchronized (NowPlaying.class) {
             drawnId = "";
         }
-        push(ctx, ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}"));
+        push(ctx, last(ctx));
         MainActivity a =
                 MainActivity
                         .current; // running: send the live state now instead of within the minute
         if (a != null)
             a.runOnUiThread(new UiOp(a, UiOp.JS, 0, "window.dockWidgets && dockWidgets()"));
+    }
+
+    // The dock was closed: nobody tells the widgets when the music stops any more, so they stop claiming it plays.
+    static void stopped(Context ctx) {
+        try {
+            JSONObject o = new JSONObject(last(ctx));
+            if (!o.optBoolean("playing")) return;
+            long now = System.currentTimeMillis();
+            o.put("posMs", o.optLong("posMs") + Math.max(0, now - o.optLong("atMs", now)));
+            push(ctx, o.put("playing", false).toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    // Does what the widgets show play on this phone, in the player s comes from?
+    static boolean onPhone(Context ctx, CarSong s) {
+        if (s == null) return false;
+        try {
+            JSONObject o = new JSONObject(last(ctx));
+            return "phone".equals(o.optString("src")) || s.id.equals(o.optString("id"));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     static boolean placed(Context ctx) {
@@ -105,19 +144,21 @@ final class NowPlaying implements Runnable {
     }
 
     private void draw(String json) throws Exception {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply();
+        JSONObject s = new JSONObject(json);
+        keep(json, s);
         PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
         if (pm != null && !pm.isInteractive()) {
             drawnId = "";
             return;
         } // screen off: saved, one full redraw once it's back
-        JSONObject s = new JSONObject(json);
         AppWidgetManager m = AppWidgetManager.getInstance(ctx);
         String id = s.optString("id");
-        boolean full = !id.equals(drawnId);
+        long now = android.os.SystemClock.elapsedRealtime();
+        // No cover yet (offline for a moment): asked for again now and then, not with every line.
+        boolean full = !id.equals(drawnId) || (artRetryAt > 0 && now >= artRetryAt);
         if (full) {
-            cover(s.optString("art"));
             drawnId = id;
+            artRetryAt = cover(s.optString("art")) ? 0 : android.os.SystemClock.elapsedRealtime() + 30000;
         }
         for (int w : ids(ctx, m, NowWidget.class)) {
             RemoteViews v = nowViews(s, m.getAppWidgetOptions(w), full);
@@ -158,7 +199,7 @@ final class NowPlaying implements Runnable {
         v.setTextViewText(R.id.w_artist, s.optString("artist"));
         v.setImageViewResource(
                 R.id.w_play,
-                playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
+                playing ? R.drawable.w_pause : R.drawable.w_play);
         long dur = s.optLong("durMs"),
                 pos =
                         s.optLong("posMs")
@@ -266,16 +307,17 @@ final class NowPlaying implements Runnable {
 
     // One cover download per song, scaled down: widget bitmaps travel to the launcher on every full
     // update.
-    private static void cover(String url) {
-        if (url == null || !url.startsWith("https://") || url.equals(artUrl)) return;
+    // false = it couldn't be had now.
+    private static boolean cover(String url) {
+        if (url == null || !url.startsWith("https://")) {
+            art = glow = null; // a song without one must not wear the last one's
+            artUrl = "";
+            return true;
+        }
+        if (url.equals(artUrl)) return true;
         Bitmap b = null;
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-            c.setConnectTimeout(6000);
-            c.setReadTimeout(10000);
-            try (InputStream in = c.getInputStream()) {
-                b = BitmapFactory.decodeStream(in);
-            }
+            b = Http.picture(url, ART_PX);
             if (b != null)
                 b =
                         Bitmap.createScaledBitmap(
@@ -287,7 +329,8 @@ final class NowPlaying implements Runnable {
         }
         art = b;
         glow = b != null ? glow(b) : null;
-        artUrl = url;
+        artUrl = b != null ? url : "";
+        return b != null;
     }
 
     // The app's background, cheaply: shrink the cover to a few pixels and scale it back up smoothly

@@ -18,6 +18,8 @@ if (-not (Test-Path $gjf)) {
     New-Item -ItemType Directory -Force (Split-Path $gjf) | Out-Null
     Invoke-WebRequest 'https://repo1.maven.org/maven2/com/google/googlejavaformat/google-java-format/1.28.0/google-java-format-1.28.0-all-deps.jar' -OutFile $gjf
 }
+# It rewrites the sources: only the file that was looked at.
+if ((Get-FileHash $gjf -Algorithm SHA256).Hash -ne '32342e7c1b4600f80df3471da46aee8012d3e1445d5ea1be1fb71289b07cc735') { throw "google-java-format has a wrong checksum: delete $gjf and run again" }
 $java = Get-ChildItem "$root\android\app\src\main\java" -Recurse -Filter *.java | ForEach-Object FullName
 java -jar $gjf --aosp --skip-sorting-imports --skip-removing-unused-imports --replace @java
 if ($LASTEXITCODE) { throw 'google-java-format failed' }

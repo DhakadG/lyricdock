@@ -1,6 +1,6 @@
 // Word animation ported from Spicy Lyrics (AGPL-3.0, github.com/Spikerko/spicy-lyrics):
 // src/modules/Spring.ts (itself a port of Fraktality/spr, MIT) and the word curves + constants
-// from src/utils/Lyrics/Animator/Lyrics/LyricsAnimator.ts. Personal use only.
+// from src/utils/Lyrics/Animator/Lyrics/LyricsAnimator.ts.
 const Anim = (() => {
   const TAU = Math.PI * 2;
 

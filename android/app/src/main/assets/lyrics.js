@@ -84,7 +84,7 @@ const Lyrics = (() => {
         ? s || r || ''
         : m === 'deva' || m === 'guru'
           ? Roman.toScript(s || r || '', m)
-          : (r ?? (Roman.isIndic(s) ? Roman.translit(s, cap) : s)),
+          : Roman.translit(r || s, cap), // (a provider's own can leave words in their script)
     );
 
   // Spicy's letter mode: any syllable held at least Settings -> Long note length glows and lifts letter by letter,
@@ -309,7 +309,52 @@ const Lyrics = (() => {
     writeY(curY);
   }
 
+  // "No lyrics for this song", why, and what can be done about it (app.js noLyricsWhy / retryLyrics).
+  function noneNote(cls, why) {
+    const el = div(cls);
+    el.append(div('nl-t', 'No lyrics for this song'));
+    if (!why) return el;
+    const b = document.createElement('button');
+    b.className = 'nl-b';
+    b.textContent = why.sources ? 'Lyrics sources' : 'Try again';
+    b.onclick = e => {
+      e.stopPropagation();
+      if (why.sources) return (Settings.open(), Settings.go('Lyrics sources'));
+      b.textContent = 'Looking…';
+      b.disabled = true;
+      window.retryLyrics?.();
+    };
+    el.append(div('nl-w', why.why), b);
+    return el;
+  }
+
+  // Lyrics without timing: the page moves along with the song, an even share of it at a time (Settings -> Scroll plain
+  // lyrics). The first and last part of a song are mostly music: the text rests at its start and end there. A hand on the
+  // lyrics stops it for a while.
+  let handAt = -1e9,
+    plainY = 0,
+    plainP = -1;
+  for (const e of ['touchstart', 'touchmove', 'wheel', 'pointerdown'])
+    BOX.addEventListener(e, () => (handAt = performance.now()), { passive: true });
+  function plainScroll(p, dt, dur) {
+    if (p === plainP || !(dur > 0) || !Settings.S.plainScroll || !data?.lines?.length) return;
+    plainP = p;
+    if (performance.now() - handAt < 8000) return void (plainY = BOX.scrollTop);
+    const room = BOX.scrollHeight - BOX.clientHeight,
+      to = room * Math.min(1, Math.max(0, (p / dur - 0.08) / 0.84));
+    plainY += (to - plainY) * Math.min(1, dt * 1.5);
+    if (Math.abs(plainY - BOX.scrollTop) >= 0.5) BOX.scrollTop = plainY;
+  }
+
   function build(lyr) {
+    if (free) {
+      // another song: reading ahead in the last one is over
+      clearTimeout(backT);
+      cancelAnimationFrame(fling);
+      free = false;
+      drag = null;
+      BOX.classList.remove('free');
+    }
     data = lyr;
     lines = [];
     anchor = -2;
@@ -337,7 +382,9 @@ const Lyrics = (() => {
     if (lyr.kind === 'none' || !lyr.lines?.length) {
       synced = false;
       BOX.classList.add('placeholder');
-      LIST.replaceChildren(div('ln empty', 'No lyrics for this song'));
+      const why = window.noLyricsWhy?.();
+      LIST.replaceChildren(noneNote('ln empty', why));
+      document.getElementById('nolyr')?.replaceChildren(noneNote('', why)); // (Default hides the lyrics pane: under the title there)
       return;
     }
     synced = lyr.kind !== 'static';
@@ -396,7 +443,11 @@ const Lyrics = (() => {
       frag.push(c);
     }
     LIST.replaceChildren(...frag);
-    if (!synced) BOX.classList.add('static');
+    if (!synced) {
+      BOX.classList.add('static');
+      BOX.scrollTop = plainY = 0;
+      handAt = -1e9;
+    }
     LIST.offsetHeight;
     if (synced) scrollTo(0, true);
   }
@@ -417,8 +468,8 @@ const Lyrics = (() => {
   // Scroll lead: like Spicy, the list starts moving to the next line a moment before it is sung, so the eye is
   // already there. A seek (position jumps against the clock) snaps instead of sweeping through every line.
   let lastP = null;
-  function update(p, dt) {
-    if (!synced) return;
+  function update(p, dt, dur) {
+    if (!synced) return plainScroll(p, dt, dur);
     const jumped = lastP !== null && Math.abs(p - lastP - dt * 1000) > 1500;
     lastP = p;
     const S = Settings.S,
@@ -490,6 +541,7 @@ const Lyrics = (() => {
     e => {
       if (!synced || e.touches.length !== 1) return;
       cancelAnimationFrame(fling);
+      if (free) release(); // a finger that stops the glide and lifts again still hands the lyrics back
       drag = {
         x: e.touches[0].clientX,
         y: e.touches[0].clientY,
@@ -550,6 +602,15 @@ const Lyrics = (() => {
         fling = requestAnimationFrame(step);
       };
       fling = requestAnimationFrame(step);
+    },
+    { passive: true },
+  );
+  // Android took the touch over (a system gesture, a notification pulled down): no touchend comes.
+  BOX.addEventListener(
+    'touchcancel',
+    () => {
+      if (drag?.on) release();
+      drag = null;
     },
     { passive: true },
   );
@@ -713,12 +774,18 @@ const Lyrics = (() => {
     return on ? Math.min(1, 0.45 + starts / 12) : 0.12;
   }
 
+  // A line's words; the background singers' after a space (they are a block of their own on screen).
+  const words = el =>
+    Array.from(el.querySelector('.bgv') ? el.children : [el], x => x.textContent)
+      .join(' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   // Widgets / lock screen: the line being sung at p (ms) and its neighbours, as plain text. Instrumental gaps -> ''.
   function lineAt(p) {
     if (!synced || !lines.length) return null;
     let i = -1;
     for (let k = 0; k < lines.length && lines[k].t <= p; k++) i = k;
-    const text = x => (x && !x.dots ? x.el.textContent.replace(/\s+/g, ' ').trim().slice(0, 120) : '');
+    const text = x => (x && !x.dots ? words(x.el).slice(0, 120) : '');
     const on = i >= 0 && p < lines[i].e + 1500; // a little after the line ends, then the gap shows as empty
     return {
       i,
@@ -730,8 +797,29 @@ const Lyrics = (() => {
     };
   }
 
+  // The synced lines as plain text, for the media notification and the car (features.js).
+  // w: when each word starts, if known (the car shows a long line in parts).
+  const starts = (x, s) => {
+    const w = (x.syl || []).filter(y => !y.k && !y.el.classList.contains('pn')).map(y => Math.round(y.t));
+    return w.length > 1 && w.length === s.split(' ').length ? w : undefined;
+  };
+  const plain = () =>
+    synced
+      ? lines
+          .filter(x => !x.dots)
+          .map(x => ({
+            x,
+            t: Math.round(x.t),
+            e: Math.round(x.e),
+            s: words(x.el).slice(0, 160),
+          }))
+          .filter(x => x.s)
+          .map(({ x, ...o }) => ({ ...o, w: starts(x, o.s) }))
+      : [];
+
   return {
     energy,
+    plain,
     build,
     update,
     lineAt,
@@ -740,6 +828,7 @@ const Lyrics = (() => {
     best,
     top,
     rebuild: () => build(data),
+    idle: () => !sc.on && !flow.size && !drag && !free, // nothing is moving
     refresh: () => synced && scrollTo(anchor, true),
     isFree,
     onSeek: f => {

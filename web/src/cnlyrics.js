@@ -48,9 +48,10 @@ const pick = (want, list, n = 2) =>
     .slice(0, n)
     .map(([, c]) => c);
 
-// ---- parsing. Credit lines ("作词 : ...", "Lyrics by: ...", "Song - Artist") are dropped.
+// ---- parsing. Credit lines ("作词 : ...", "Lyrics by: ...", "Song - Artist") are dropped. The English words count as whole
+// words only: "Baby: ..." or "Remember: ..." is a line of the song.
 const CREDIT =
-  /^[^:：]{0,24}(词|曲|编曲|制作|混音|母带|和声|录音|监制|出品|吉他|贝斯|鼓|弦乐|lyrics|composed|composer|produced|producer|written|writer|arrange|mix|master|vocal|by)[^:：]{0,12}[:：]/i;
+  /^[^:：]{0,24}(词|曲|编曲|制作|混音|母带|和声|录音|监制|出品|吉他|贝斯|鼓|弦乐|\b(?:lyrics|lyricist|compos\w*|produc\w*|written|writers?|arrang\w*|mix(?:ed|ing)?|master\w*|vocals?|by)\b)[^:：]{0,12}[:：]/i;
 // ("Song - Artist" or "Artist - Song": the header line some catalogues put first)
 const credit = (s, want) => CREDIT.test(s) || (/ - /.test(s) && s.split(' - ').some(x => norm(x) === norm(want.title)));
 const ends = lines => lines.map((l, i) => ({ ...l, e: l.e ?? lines[i + 1]?.t ?? l.t + 5000 }));
@@ -99,7 +100,8 @@ function words(text, re, rel, want) {
   }
   return lines.length > 2 ? { kind: 'word', lines } : null;
 }
-export const yrc = (t, want) => words(t, /\((\d+),(\d+),\d+\)([^(]*)/g, false, want);
+// (a word ends where the next time stamp starts: "(" alone is part of the words, as in backing vocals)
+export const yrc = (t, want) => words(t, /\((\d+),(\d+),\d+\)((?:(?!\(\d+,\d+,\d+\)).)*)/g, false, want);
 export const krc = (t, want) => words(t, /<(\d+),(\d+),\d+>([^<]*)/g, true, want);
 
 const tag = (l, source) => (l ? { ...l, writers: [], source } : null);
@@ -132,6 +134,8 @@ export async function krcText(b64) {
 }
 async function kugou(want, get = fetchJson) {
   const q = query(want);
+  // (http: this host's certificate is another company's, so https fails. Only the title and artist go over it, from our
+  // server; the lyrics below come over https.)
   const r = await get(`http://mobilecdn.kugou.com/api/v3/search/song?keyword=${q}&page=1&pagesize=10`);
   const list = (r?.data?.info ?? []).map(s => ({
     hash: s.hash,

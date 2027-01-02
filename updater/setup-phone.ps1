@@ -129,7 +129,7 @@ elseif ($out -match 'UPDATE_INCOMPATIBLE|signatures do not match') {
     if ($a -match '^[nN]') { Remove-Item $apk -ErrorAction SilentlyContinue; Fail 'Left the existing app alone.' }
     $gone = (& $script:Adb -s $serial uninstall $Pkg 2>&1) -join ' '
     # A kiosk (device-owner) app can't be removed from outside: the old app's Settings > Kiosk mode > Leave first.
-    if ($gone -notmatch 'Success') { Remove-Item $apk -ErrorAction SilentlyContinue; Fail "Couldn't remove it ($gone). If it runs in kiosk mode: on the phone open its Settings > Kiosk mode > Leave, then run this again." }
+    if ($gone -notmatch 'Success') { Remove-Item $apk -ErrorAction SilentlyContinue; Fail "Couldn't remove it ($gone). If it runs in kiosk mode: on the phone open its Settings > Screen > Kiosk mode > Leave, then run this again." }
     $out = (& $script:Adb -s $serial install -t $apk 2>&1) -join ' '
 }
 Remove-Item $apk -ErrorAction SilentlyContinue

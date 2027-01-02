@@ -141,4 +141,31 @@ const line = name => adminHtml.match(new RegExp(`const ${name} = [^\\r\\n]*`))[0
 const { esc, js } = new Function(`${line('esc')}\n${line('js')}\nreturn { esc, js };`)();
 const decoded = js("x',alert(1),'").replace(/&#(\d+);/g, (_, c) => String.fromCharCode(c)); // what the handler sees
 assert.strictEqual(JSON.parse(decoded), "x',alert(1),'");
+// An album the US store doesn't have is looked for in the Indian one; "nothing" only when every store said so.
+import { searchAll } from '../cloud/src/apple.js';
+const real = globalThis.fetch;
+const inStore = (us, india) => {
+  globalThis.fetch = async u => {
+    const c = /country=(\w\w)/.exec(u)?.[1];
+    if (!c) return new Response('no data here'); // the search page: no longer readable, so the documented API answers
+    const names = c === 'us' ? us : india;
+    if (!names) return new Response('', { status: 403 });
+    return new Response(
+      JSON.stringify({
+        results: names.map((n, i) => ({
+          collectionId: i + 1,
+          collectionViewUrl: `https://music.apple.com/${c}/album/x/${i + 1}`,
+          collectionName: n,
+          artistName: 'Arijit Singh',
+        })),
+      }),
+    );
+  };
+  return searchAll('Arijit Singh', 'Aashiqui');
+};
+assert.match((await inStore(['Aashiqui'], ['Aashiqui']))[0].url, /\/us\//);
+assert.match((await inStore([], ['Aashiqui']))[0].url, /\/in\//);
+assert.deepStrictEqual(await inStore([], []), []);
+await assert.rejects(inStore(null, []));
+globalThis.fetch = real;
 console.log('cloud ok');

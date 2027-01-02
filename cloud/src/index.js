@@ -123,7 +123,7 @@ async function publicApi(req, env, ctx, url, ev) {
   }
   // Signed-in apps only (old builds without sign-in get no covers; they update themselves). Checked before the edge
   // cache, so a cached answer isn't a way around it.
-  const me = await appUser(req);
+  const me = await appUser(req, env);
   if (!me) return json({ error: 'sign in to LyricDock' }, 401);
 
   // Rung 1: the edge cache. Same question (minus who asks) = same answer, no KV, no Apple.
@@ -244,7 +244,9 @@ function log(env, req, url, ev, res, ms) {
 
 // ---- /v1/sync: one encrypted blob per LyricDock account (sync.js in the apps): settings, the Spicy Lyrics key, the
 // Spotify Client ID and Spotify sign-in, so a new screen signed in with the same Google account starts set up.
-// GET -> { v, data } (v = 0: nothing saved yet). PUT { v, data } -> { v }. Last writer wins (v = the writer's clock).
+// GET -> { v, data } (v = 0: nothing saved yet). PUT { base, v, data } -> { v }. base = the version the writer last read:
+// if another screen saved in between, nothing is written and the answer is 409 with that newer copy, for the writer to
+// take in and try again. Without base (older apps) the last writer wins. v grows with every save.
 // At rest it's AES-GCM with the SYNC_KEY secret (base64, 32 bytes), so a KV dump alone doesn't leak Spotify tokens.
 const SYNC_MAX = 64 * 1024;
 let syncKey = null;
@@ -257,21 +259,29 @@ const aes = env =>
     ['encrypt', 'decrypt'],
   ));
 async function sync(req, env) {
-  const me = await appUser(req);
+  const me = await appUser(req, env);
   if (!me?.sub) return json({ error: 'sign in to LyricDock' }, 401);
   if (!env.SYNC_KEY) return json({ error: 'sync not configured' }, 503);
-  const key = `sync:${me.sub}`;
-  if (req.method === 'GET') {
-    const buf = await env.KV.get(key, 'arrayBuffer');
-    if (!buf) return json({ v: 0, data: null });
+  const key = `sync:${me.sub}`,
+    aad = new TextEncoder().encode(key);
+  const open = async buf => {
+    if (!buf?.byteLength) return { v: 0, data: null };
     const b = new Uint8Array(buf);
     const plain = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: b.slice(0, 12), additionalData: new TextEncoder().encode(key) },
+      { name: 'AES-GCM', iv: b.slice(0, 12), additionalData: aad },
       await aes(env),
       b.slice(12),
     );
-    return json(JSON.parse(new TextDecoder().decode(plain)));
-  }
+    return JSON.parse(new TextDecoder().decode(plain));
+  };
+  const box = env.SYNC_BOX.get(env.SYNC_BOX.idFromName(key));
+  const read = async () => {
+    const r = await box.fetch('https://box/'),
+      v = +r.headers.get('x-v');
+    if (v) return { ...(await open(await r.arrayBuffer())), v };
+    return open(await env.KV.get(key, 'arrayBuffer')); // saved before the box existed: it moves over with the next save
+  };
+  if (req.method === 'GET') return json(await read());
   if (req.method !== 'PUT') return json({ error: 'method not allowed' }, 405);
   const text = await req.text();
   if (text.length > SYNC_MAX) return json({ error: 'too big' }, 413);
@@ -283,16 +293,40 @@ async function sync(req, env) {
   }
   if (!body || typeof body.data !== 'object' || Array.isArray(body.data) || !Number.isFinite(body.v))
     return json({ error: 'bad body' }, 400);
-  const v = Math.min(body.v, Date.now() + 60000); // a clock far ahead must not freeze everyone else out
+  const cur = await read();
+  if (Number.isFinite(body.base) && body.base !== cur.v) return json({ error: 'newer', ...cur }, 409);
+  const v = Math.max(cur.v + 1, Math.min(body.v, Date.now() + 60000)); // a clock far ahead must not freeze everyone else out
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const enc = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(key) },
+    { name: 'AES-GCM', iv, additionalData: aad },
     await aes(env),
     new TextEncoder().encode(JSON.stringify({ v, data: body.data })),
   );
   const out = new Uint8Array(12 + enc.byteLength);
   out.set(iv);
   out.set(new Uint8Array(enc), 12);
-  await env.KV.put(key, out);
+  // The box decides: it only takes this copy if nothing was saved since the look above.
+  const r = await box.fetch('https://box/', {
+    method: 'PUT',
+    headers: { 'x-base': String(cur.v), 'x-v': String(v) },
+    body: out,
+  });
+  if (r.status === 409)
+    return Number.isFinite(body.base) ? json({ error: 'newer', ...(await read()) }, 409) : json({ error: 'busy' }, 503);
+  await env.KV.delete(key).catch(() => {}); // the old place
   return json({ v });
+}
+// One account's encrypted copy and its version. Nothing else runs between the check and the write.
+export class SyncBox {
+  constructor(state) {
+    this.store = state.storage;
+  }
+  async fetch(req) {
+    const body = req.method === 'PUT' ? await req.arrayBuffer() : null;
+    const v = (await this.store.get('v')) || 0;
+    if (!body) return new Response(v ? await this.store.get('data') : null, { headers: { 'x-v': String(v) } });
+    if (v && v !== +req.headers.get('x-base')) return new Response(null, { status: 409 });
+    await this.store.put({ v: +req.headers.get('x-v'), data: body });
+    return new Response(null, { status: 204 });
+  }
 }

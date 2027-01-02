@@ -14,7 +14,6 @@ Copy-Item "$root\android\app\src\main\assets" $dist -Recurse
 Copy-Item "$root\web\public\*" $dist -Recurse -Force
 
 $head = @(
-    '<title>LyricDock</title>'
     '<meta name="description" content="Word-synced Spotify lyrics, album art and controls on any screen.">'
     '<link rel="manifest" href="manifest.webmanifest">'
     '<link rel="icon" href="icons/icon.svg" type="image/svg+xml">'

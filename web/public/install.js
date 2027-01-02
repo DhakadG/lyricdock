@@ -22,7 +22,7 @@
           next?.addEventListener('statechange', () => {
             if (next.state !== 'installed' || !navigator.serviceWorker.controller) return; // first install: nothing to replace
             if (Settings.S.autoUpdate) window.lyricdockApplyUpdate();
-            else window.notice?.('A new version of LyricDock is ready - Settings -> Updates', 6000);
+            else window.notice?.('A new version of LyricDock is ready: Settings → Updates', 6000);
           });
         });
         setInterval(() => reg.update().catch(() => {}), 30 * 60000);
@@ -183,20 +183,20 @@
     el.innerHTML = `<div class="ig-card" role="dialog" aria-modal="true" aria-labelledby="igT"><img src="icons/icon-192.png" alt="">
       <h2 id="igT">Add LyricDock to your ${where === 'app' ? 'computer' : where}</h2><ol>${steps.map(s => `<li>${s}</li>`).join('')}</ol>
       <button class="ig-done">Got it</button></div>`;
+    const before = document.activeElement;
+    const esc = e => e.key === 'Escape' && close();
     const close = () => {
+      removeEventListener('keydown', esc);
       el.classList.remove('on');
       setTimeout(() => el.remove(), 320);
+      before?.focus?.();
     };
     el.onclick = e => {
       if (e.target === el || e.target.closest('.ig-done')) close();
     };
-    addEventListener('keydown', function esc(e) {
-      if (e.key === 'Escape') {
-        close();
-        removeEventListener('keydown', esc);
-      }
-    });
+    addEventListener('keydown', esc);
     document.body.append(el);
+    el.querySelector('.ig-done').focus({ preventScroll: true });
     requestAnimationFrame(() => el.classList.add('on'));
   }
   window.lyricdockInstall = () => (deferred ? promptInstall() : showGuide(), true);
@@ -255,7 +255,8 @@
 
   // ---- Local network access. Chrome / Edge (2026) let a public site reach this PC or the home network - where Spotify
   // with the LyricDock extension is - only after the user allows it. Explained first, then the browser's own prompt is
-  // triggered by a request to this PC and to the router address range (it fails; only the permission matters).
+  // triggered by an empty request to this PC and to the usual router address: browsers ask when a local machine answers,
+  // and the router is the one that is there in most homes. Nothing is sent to it or read from it.
   const LNA = ['local-network', 'loopback-network', 'local-network-access'];
   async function lnaState() {
     const states = [];
@@ -271,7 +272,13 @@
   }
   async function lnaRequest() {
     const knock = (url, space) =>
-      fetch(url, { mode: 'no-cors', cache: 'no-store', targetAddressSpace: space }).catch(() => {});
+      fetch(url, {
+        method: 'HEAD',
+        mode: 'no-cors',
+        credentials: 'omit',
+        cache: 'no-store',
+        targetAddressSpace: space,
+      }).catch(() => {});
     await Promise.all([knock('http://127.0.0.1:8977/', 'loopback'), knock('http://192.168.1.1/', 'local')]);
     const s = await lnaState();
     ping(s === 'granted' ? 'lna-granted' : 'lna-' + s);
@@ -280,7 +287,7 @@
         ? 'Local network allowed - Spotify on your computer can connect'
         : s === 'denied'
           ? 'Blocked: allow "Local network" for this site in the address bar\'s site settings'
-          : 'Not decided yet - you can allow it any time in Settings -> Connection',
+          : 'Not decided yet - you can allow it any time in Settings → Connection',
       6000,
     );
     window.settingsRender?.();

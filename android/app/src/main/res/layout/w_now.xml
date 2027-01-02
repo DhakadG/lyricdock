@@ -58,8 +58,7 @@
       />
             <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="26dp"
-        android:layout_marginTop="2dp"
+        android:layout_height="36dp"
         android:orientation="horizontal"
         android:gravity="center_vertical"
       >
@@ -85,30 +84,30 @@
         />
                 <ImageButton
           android:id="@+id/w_prev"
-          android:layout_width="30dp"
+          android:layout_width="38dp"
           android:layout_height="match_parent"
           android:background="@null"
-          android:src="@android:drawable/ic_media_previous"
+          android:src="@drawable/w_prev"
           android:tint="#FFFFFF"
           android:scaleType="center"
           android:contentDescription="Previous"
         />
                 <ImageButton
           android:id="@+id/w_play"
-          android:layout_width="32dp"
+          android:layout_width="40dp"
           android:layout_height="match_parent"
           android:background="@null"
-          android:src="@android:drawable/ic_media_play"
+          android:src="@drawable/w_play"
           android:tint="#FFFFFF"
           android:scaleType="center"
           android:contentDescription="Play or pause"
         />
                 <ImageButton
           android:id="@+id/w_next"
-          android:layout_width="30dp"
+          android:layout_width="38dp"
           android:layout_height="match_parent"
           android:background="@null"
-          android:src="@android:drawable/ic_media_next"
+          android:src="@drawable/w_next"
           android:tint="#FFFFFF"
           android:scaleType="center"
           android:contentDescription="Next"

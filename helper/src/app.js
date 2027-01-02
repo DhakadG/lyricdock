@@ -3,7 +3,7 @@ const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const $ = id => document.getElementById(id);
 const toast = (text, bad) => {
   const t = document.createElement('div');
-  t.className = 'toast' + (bad ? ' error' : '');
+  t.className = 'toast' + (bad ? ' err' : '');
   t.textContent = text;
   $('toasts').append(t);
   setTimeout(() => t.remove(), 3500);
@@ -25,6 +25,7 @@ document.querySelectorAll('.nav-item').forEach(
 );
 document.addEventListener('click', e => {
   const u = e.target.closest('[data-url]')?.dataset.url;
+  if (u) e.preventDefault();
   if (u) invoke('open_url', { url: u }).catch(err => toast(String(err), true));
 });
 
@@ -158,7 +159,7 @@ async function relayUi(info) {
   $('set-relay').checked = info.running;
   $('st-relay').textContent = info.running ? (info.ip ?? 'On') : 'Off';
   $('relay-sub').textContent = info.running
-    ? `Running on ${info.ip ?? 'this PC'}:${info.port}. On each phone: Settings → Connection → Signalling server → LyricDock Helper, address ${info.ip ?? "(this PC's IP)"}. Windows may ask once to allow it on private networks - click Allow.`
+    ? `Running on ${info.ip ?? 'this PC'}:${info.port}. On each phone: Settings → Connection → Fine-tuning → Signalling server → LyricDock Helper, address ${info.ip ?? "(this PC's IP)"}/${info.key} (a phone that is already paired gets it by itself). Windows may ask once to allow it on private networks - click Allow.`
     : 'Pairing and connection setup also work on your network when the internet is down. Turn on, then set the phone to use it.';
 }
 $('set-relay').onchange = e =>
@@ -267,7 +268,7 @@ const FAQ = [
   ],
   [
     'Does it work without Spicetify?',
-    "Yes, in Spotify-account mode: put your own Spotify Client ID in the phone's Settings → Playback source and sign in. It follows whatever device your account plays on.",
+    "Yes, in Spotify-account mode: put your own Spotify Client ID in the phone's Settings → Music and sign in. It follows whatever device your account plays on.",
   ],
   [
     "What goes through LyricDock's server?",
@@ -281,10 +282,18 @@ const FAQ = [
     'How do I roll back a bad update?',
     'Spotify → LyricDock → Update channel and version → pick an older version. Choose Latest again to resume updates.',
   ],
-  ['How do I leave kiosk mode?', 'On the phone: Settings → Connection → Kiosk mode → Leave (tap twice).'],
+  ['How do I leave kiosk mode?', 'On the phone: Settings → Screen → Kiosk mode → Leave (tap twice).'],
 ];
 $('faq').innerHTML = FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('');
 
 $('btn-quit').onclick = () => invoke('quit');
 refresh().catch(e => toast(String(e), true));
-setInterval(() => refresh().catch(() => {}), 15000);
+// Only while the window shows: each look starts PowerShell a few times, and the helper sits in the tray all day.
+setInterval(async () => {
+  const seen = await window.__TAURI__.window
+    .getCurrentWindow()
+    .isVisible()
+    .catch(() => true);
+  if (seen && !document.hidden) refresh().catch(() => {});
+}, 15000);
+addEventListener('focus', () => refresh().catch(() => {}));

@@ -7,11 +7,12 @@
 //   /token  (POST)      app token (Bearer, 90 days) for the apps' API calls, from: code+verifier (phone), token (renewal),
 //                       or the session cookie (web app; also renews the cookie, so people who use LyricDock stay signed in).
 //                       Renewal stops AUTH_MAX after the last real Google sign-in (claim `at`): a stolen token can't live forever.
-//   /logout?rd=<url>    clears the session everywhere (POST; GET shows a confirm button)
+//   /out    (POST)      signs out for good, from: token (the apps). all=1: every screen and browser of this account
+//   /logout?rd=<url>    ends the session on every LyricDock site (POST; GET shows a confirm button). all=1: on every screen
 // The session is an ES256 JWT in a cookie on lyricdock.losthusky.qzz.io, so every LyricDock subdomain (and none of the
 // other losthusky.qzz.io sites) receives it and checks it with
 // the public key in ../sso.js. Only this Worker holds the private key (secret SSO_PRIVATE_JWK).
-import { AUTH, COOKIE, b64u, cookie, verify, same } from '../sso.js';
+import { AUTH, COOKIE, b64u, cookie, verify, same, live, ask, sidOf } from '../sso.js';
 import { ICON_LINKS, icon } from '../brand.js';
 
 const ROOT = 'lyricdock.losthusky.qzz.io'; // the session cookie's domain, and the only sites sign-in returns to
@@ -107,6 +108,35 @@ const now = () => Math.floor(Date.now() / 1000);
 const sessionCookie = (v, age) =>
   `${COOKIE}=${v}; Domain=${ROOT}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`;
 const stateCookie = (v, age) => `${STATE}=${v}; Path=/; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`;
+// One per account: what was signed out before its time, and which one-time codes were used (sso.js live() reads it).
+// Requests to one object never overlap between a read and the write after it, so a code can't be used twice at once.
+export class Sessions {
+  constructor(state) {
+    this.store = state.storage;
+  }
+  async fetch(req) {
+    const what = new URL(req.url).pathname.slice(1),
+      b = await req.json().catch(() => ({})),
+      t = now();
+    const rec = (await this.store.get('rec')) || { after: 0, gone: {}, used: {} };
+    for (const m of [rec.gone, rec.used]) for (const k of Object.keys(m)) if (m[k] < t) delete m[k]; // ended by itself
+    let ok = true;
+    if (what === 'all') {
+      rec.after = t + 1; // (a token's start is in whole seconds)
+      rec.gone = {};
+    } else if (what === 'one' && b.sid) rec.gone[b.sid] = t + APP_TTL + SESSION_TTL;
+    else if (what === 'use' && b.sid) {
+      ok = !rec.used[b.sid];
+      rec.used[b.sid] = t + CODE_TTL;
+    }
+    if (what !== 'read') await this.store.put('rec', rec);
+    return Response.json({ ok, after: rec.after, gone: rec.gone });
+  }
+}
+// The sign-in behind a token or cookie, unless it was signed out. Here it's asked afresh, not once a minute.
+const current = async (env, token, aud) => live(env, await verify(token, aud), true);
+const signOut = (env, me, all) => (env.SESSIONS ? ask(env, me.sub, all ? 'all' : 'one', { sid: sidOf(me) }) : null);
+
 // What moves from one token to the next. `at`: when Google last confirmed this person (tokens from before it existed: their iat).
 const user = me => ({ sub: me.sub, email: me.email, name: me.name, pic: me.pic || '', at: me.at || me.iat });
 const stale = me => now() - (me.at || me.iat) > AUTH_MAX;
@@ -122,7 +152,7 @@ async function login(req, env, url) {
       status: 400,
     });
   const rd = safeRd(url.searchParams.get('rd'));
-  let me = url.searchParams.has('switch') ? null : await verify(cookie(req, COOKIE));
+  let me = url.searchParams.has('switch') ? null : await current(env, cookie(req, COOKIE));
   if (me && stale(me)) me = null; // time for a real Google sign-in
   if (me && !app) return redirect(rd); // already signed in on this browser
   if (me)
@@ -172,6 +202,7 @@ async function backToApp(req, env, me, challenge, cookies = []) {
     iss: AUTH,
     aud: 'code',
     ...user(me),
+    sid: rand(12), // the phone's own sign-in: signing this browser out leaves the phone signed in
     ch: challenge,
     iat: now(),
     exp: now() + CODE_TTL,
@@ -260,6 +291,18 @@ function cors(req) {
   return { 'access-control-allow-origin': '*', vary: 'origin' };
 }
 
+// Signing out from an app: its token stops working everywhere, not only on that screen.
+async function out(req, env) {
+  const h = { ...SEC, ...cors(req), 'content-type': 'application/json' };
+  if (req.method !== 'POST') return new Response('{"error":"POST only"}', { status: 405, headers: h });
+  const f = new URLSearchParams((await req.text()).slice(0, 8192));
+  const me = await current(env, f.get('token'), 'app');
+  if (!me) return new Response('{"error":"signed out"}', { status: 401, headers: h });
+  if (!env.SESSIONS) return new Response('{"error":"not set up"}', { status: 503, headers: h });
+  await signOut(env, me, f.get('all') === '1');
+  return new Response('{"ok":true}', { headers: h });
+}
+
 // An app token. Form body (a "simple" request: no CORS preflight) with code + verifier, or token; else the cookie.
 async function token(req, env) {
   const h = { ...SEC, ...cors(req), 'content-type': 'application/json' };
@@ -281,24 +324,29 @@ async function token(req, env) {
   const cookies = [];
   if (f.get('code')) {
     // the phone, back from the browser: the code is only good with the verifier behind its challenge
-    const c = await verify(f.get('code'), 'code');
-    if (!c || !same(await sha256(f.get('verifier') || ''), c.ch))
+    const c = await current(env, f.get('code'), 'code');
+    if (
+      !c ||
+      !same(await sha256(f.get('verifier') || ''), c.ch) ||
+      (env.SESSIONS && !(await (await ask(env, c.sub, 'use', { sid: c.sid })).json()).ok) // good once
+    )
       return out({ error: 'This sign-in expired. Sign in again.' }, 400);
     me = c;
   } else if (f.get('token')) {
     // renewal while in use
-    me = await verify(f.get('token'), 'app');
+    me = await current(env, f.get('token'), 'app');
     if (!me) return out({ error: 'signed out' }, 401);
   } else {
     // the web app: the session cookie, renewed once half of it is used up
-    me = await verify(cookie(req, COOKIE));
+    me = await current(env, cookie(req, COOKIE));
     if (!me) return out({ error: 'signed out' }, 401);
     if (me.exp - now() < SESSION_TTL / 2) cookies.push(sessionCookie(await newSession(env, me), SESSION_TTL));
   }
   if (!allowed(env, me.email)) return out({ error: `${me.email} is not allowed` }, 403);
   if (stale(me)) return out({ error: 'Sign in again (once a year).' }, 401);
   const exp = now() + APP_TTL;
-  const t = await sign(env, { iss: AUTH, aud: 'app', ...user(me), iat: now(), exp });
+  // (the same sid through every renewal: signing out ends them all)
+  const t = await sign(env, { iss: AUTH, aud: 'app', ...user(me), sid: me.sid || rand(12), iat: now(), exp });
   return out({ token: t, ...user(me), exp }, 200, cookies);
 }
 
@@ -315,20 +363,27 @@ export default {
           return await callback(req, env, url);
         case '/token':
           return await token(req, env);
+        case '/out':
+          return await out(req, env);
         // POST from our own confirm page only: neither a link nor a form on another site can sign people out. GET asks first.
         case '/logout': {
           const rd = safeRd(url.searchParams.get('rd'));
-          if (req.method === 'POST')
-            return ours(req)
-              ? redirect(rd, [sessionCookie('', 0)])
-              : new Response('Forbidden', { status: 403, headers: SEC });
-          const me = await verify(cookie(req, COOKIE));
+          const me = await current(env, cookie(req, COOKIE));
+          if (req.method === 'POST') {
+            if (!ours(req)) return new Response('Forbidden', { status: 403, headers: SEC });
+            if (me) await signOut(env, me, url.searchParams.get('all') === '1');
+            return redirect(rd, [sessionCookie('', 0)]);
+          }
           if (!me) return redirect(rd);
           return page(`${who(me)}<h1>Sign out?</h1><p>This signs <b>${esc(me.email)}</b> out of LyricDock in this browser.</p>
-<form method=post action="/logout?rd=${encodeURIComponent(rd)}" class=acts><button class="b w">Sign out</button><a class="b g" href="${esc(rd === `${AUTH}/` ? APP : rd)}">Cancel</a></form>`);
+<form method=post action="/logout?rd=${encodeURIComponent(rd)}" class=acts><button class="b w">Sign out</button>${
+            env.SESSIONS
+              ? `<button class="b g" formaction="/logout?all=1&amp;rd=${encodeURIComponent(rd)}">Sign out on every screen</button>`
+              : ''
+          }<a class="b g" href="${esc(rd === `${AUTH}/` ? APP : rd)}">Cancel</a></form>`);
         }
         case '/': {
-          const me = await verify(cookie(req, COOKIE));
+          const me = await current(env, cookie(req, COOKIE));
           return page(
             me
               ? `${who(me)}<h1>${esc(me.name)}</h1><p>${esc(me.email)}</p>

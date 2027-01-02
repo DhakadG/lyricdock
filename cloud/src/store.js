@@ -10,7 +10,7 @@
 //           a:<id>         album + tracks + variants                    metadata { n, ar, m, f, g, y, t }
 //           m:<id/shape/variant>  a promoted / pinned file               metadata { tier, bytes, at, pin }
 
-import { norm, search, fetchAlbum } from './apple.js';
+import { norm, searchAll, fetchAlbum } from './apple.js';
 
 export const DEFAULTS = {
   api_enabled: true, // kill switch for the public API
@@ -134,7 +134,7 @@ export async function resolve(env, cfg, artist, albumName, sub) {
   // burn the daily KV write quota for everyone.
   if (env.MISS_RL && !(await env.MISS_RL.limit({ key: sub || '' })).success) return { album: null, src: 'limited' };
   let got = null;
-  for (const c of (await search(artist, albumName)).slice(0, 2)) {
+  for (const c of (await searchAll(artist, albumName)).slice(0, 2)) {
     // an edition with motion art beats one without
     const known = await getAlbum(env, c.id);
     const a = fresh(known) ? known : await ingest(env, c);

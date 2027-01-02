@@ -18,7 +18,10 @@ class UiOp implements Runnable {
             BARS = 9,
             ACCESS = 10,
             OPEN_APP = 11,
-            FRONT = 12;
+            FRONT = 12,
+            SPARE = 13,
+            REBUILD = 14,
+            PRIORITY = 15;
     private final MainActivity a;
     private final int op;
     private final float f;
@@ -54,7 +57,8 @@ class UiOp implements Runnable {
                             "lyricdock:wake");
             wl.acquire(3000);
         } else if (op == OVER_LOCK) {
-            if (Build.VERSION.SDK_INT >= 27) a.setShowWhenLocked(f > 0);
+            a.overLock = f > 0;
+            if (Build.VERSION.SDK_INT >= 27) a.setShowWhenLocked(a.overLock);
         } else if (op == CLEAR_CACHE && a.web != null) {
             a.web.clearCache(true);
         } else if (op == OPEN_URL) {
@@ -69,6 +73,12 @@ class UiOp implements Runnable {
             a.openApp(s);
         } else if (op == FRONT) {
             a.toFrontNow();
+        } else if (op == SPARE) {
+            a.spare();
+        } else if (op == PRIORITY) {
+            a.priority();
+        } else if (op == REBUILD) {
+            a.rebuild();
         } else if (op == KIOSK_EXIT) {
             a.exitKiosk();
         } else if (op == JS && a.web != null) {

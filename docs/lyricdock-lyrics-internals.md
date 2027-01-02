@@ -22,7 +22,7 @@ Songs known by name (pc.js, phone.js, listen.js → Named): Spotify match (Match
 Every source (app.js topUp): the Spicy API and /lyrics/find (NetEase word+line, Kugou word, QQ line; web/src/cnlyrics.js) side by side
 ```
 
-Ranking is Settings → Music → Lyrics sources (`Lyrics.rank`, source × sync type, word first by default); `offerLyrics` only replaces what
+Ranking is Settings → Lyrics sources (`Lyrics.rank`, source × sync type, word first by default); `offerLyrics` only replaces what
 is on screen with something better, and fades just the list in (opacity only — the pane may still be running the song-change animation
 and the list's transform belongs to the scroll spring). Every version stays in the pool (the source pill steps through them).
 
