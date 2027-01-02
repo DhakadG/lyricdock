@@ -1674,6 +1674,15 @@ const Settings = (() => {
     },
     { type: 'heading', label: 'Performance' },
     {
+      k: 'autoLight',
+      label: 'Adapt to this device',
+      desc: "Lighter effects when the screen can't keep up",
+      type: 'toggle',
+      def: true,
+      local: true,
+      help: 'The moving background is the heaviest thing on screen. On a phone it is drawn 30 times a second, and if the screen still stutters, less often and less finely, without the glass blur. The lyrics stay as smooth as the screen allows. Off: exactly what is set below.',
+    },
+    {
       k: 'bgRes',
       pct: true,
       label: 'Background resolution',
@@ -2244,7 +2253,7 @@ const Settings = (() => {
       cat: 'Device',
       brief: 'For slow phones and smoother motion',
       desc: 'If this screen stutters, start at the top. Presets has a ready-made Smooth look for slow phones.',
-      rows: ['glass', 'bgFps', 'bgRes', 'bgBlur', 'renderDistance'],
+      rows: ['autoLight', 'glass', 'bgFps', 'bgRes', 'bgBlur', 'renderDistance'],
     },
     { group: 'Miniplayer', cat: 'Device', brief: 'The small always-on-top window' },
     {

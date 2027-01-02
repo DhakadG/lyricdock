@@ -477,7 +477,7 @@ const Rtc = (() => {
       path = null;
     }
   }
-  setInterval(refreshPath, 5000);
+  setInterval(() => document.hidden || refreshPath(), 5000);
 
   let lastRelays = '';
   init().then(refreshLobbies);

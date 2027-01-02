@@ -44,17 +44,19 @@ public class MainActivity extends Activity
     android.net.wifi.WifiManager.WifiLock wifiLock;
     LoginClient login; // Spotify's sign-in page, while it is up
     boolean dev;
+    volatile boolean shown; // on screen: onStart .. onStop
+    private long rebuiltAt;
 
     // Called on the server thread.
     void deliver(String msg) {
         inbox.add(msg);
-        web.post(this);
+        root.post(this);
     }
 
     // Messages arrive from the network: pass them as a quoted string, never as raw JS.
     @Override
     public void run() {
-        for (String m; (m = inbox.poll()) != null; )
+        for (String m; web != null && (m = inbox.poll()) != null; )
             web.evaluateJavascript("dock(JSON.parse(" + JSONObject.quote(m) + "))", null);
     }
 
@@ -341,7 +343,7 @@ public class MainActivity extends Activity
                     new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (Exception e) {
-            web.evaluateJavascript("window.Account&&Account.noBrowser()", null);
+            if (web != null) web.evaluateJavascript("window.Account&&Account.noBrowser()", null);
         }
     }
 
@@ -367,6 +369,68 @@ public class MainActivity extends Activity
         root.addView(web, 0);
         web.loadUrl("file:///android_asset/index.html#k=" + key);
         web.requestApplyInsets();
+        priority();
+    }
+
+    // ---- Off screen the page goes. It is a whole browser, by far the biggest part of the app in memory, and a dozen clocks
+    // in it woke the phone every second. What is left is small and does its work alone: the notification with the lyrics
+    // (MediaNotif.phone), the car (CarService). onStart builds the page again.
+    static final int LOOK_MS = 30000;
+    private final UiOp spareOp = new UiOp(this, UiOp.SPARE, 0, null);
+    private long hiddenAt;
+    private volatile boolean busy = true; // the page does something nobody else can: features.js says so
+    volatile boolean notif; // Settings -> Media notification, and how it shows the lyrics: as the page last said
+    volatile int notifLine;
+    volatile long notifDelay;
+
+    @JavascriptInterface
+    public void pageBusy(boolean on) {
+        busy = on;
+        runOnUiThread(new UiOp(this, UiOp.PRIORITY, 0, null));
+    }
+
+    // Short of memory, Android may take a hidden page that isn't needed before the music or the map. (Main thread.)
+    void priority() {
+        if (web != null)
+            web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, !busy || CarService.token() != null);
+    }
+
+    // Every half minute while the page is hidden: can it go?
+    void spare() {
+        if (shown || web == null || isDestroyed()) return;
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo m = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(m);
+        boolean car = CarService.token() != null && getSharedPreferences("car", MODE_PRIVATE).getBoolean("light", true);
+        long away = android.os.SystemClock.elapsedRealtime() - hiddenAt;
+        boolean longer = away >= (car || am.isLowRamDevice() ? 60000 : 5 * 60000);
+        if (login == null && !NativeEar.running() && (m.lowMemory || longer) && (car || !busy)) dropPage();
+        else {
+            root.removeCallbacks(spareOp);
+            root.postDelayed(spareOp, LOOK_MS);
+        }
+    }
+
+    void dropPage() {
+        WebView w = web;
+        if (w == null || shown) return;
+        web = null;
+        inbox.clear();
+        root.removeView(w);
+        try {
+            w.destroy();
+        } catch (Exception ignored) {
+        }
+        NowPlaying.stopped(this);
+        MediaNotif.phone(this, true);
+    }
+
+    // The page was taken away while it was needed: back after a moment, but not over and over (that is what a phone short
+    // of memory can't use).
+    void rebuild() {
+        if (web != null || isDestroyed() || shown || CarService.token() != null) return;
+        makeWeb();
+        root.postDelayed(spareOp, LOOK_MS);
     }
 
     // The page's renderer process died (out of memory, a GPU driver fault...). Left alone, Android
@@ -376,7 +440,17 @@ public class MainActivity extends Activity
     // the bridge reconnects and the song comes back within a few seconds.
     void rendererGone(WebView dead, boolean crashed) {
         if (dead != web) return;
-        CrashLog.note(this, "renderer " + (crashed ? "crashed" : "was killed for memory"));
+        if (crashed || shown) CrashLog.note(this, "renderer " + (crashed ? "crashed" : "was killed for memory"));
+        boolean needed = busy;
+        if (!shown) {
+            dropPage();
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (needed && (rebuiltAt == 0 || now - rebuiltAt > 15 * 60000)) {
+                rebuiltAt = now;
+                root.postDelayed(new UiOp(this, UiOp.REBUILD, 0, null), 20000);
+            }
+            return;
+        }
         root.removeView(dead);
         try {
             dead.destroy();
@@ -466,6 +540,9 @@ public class MainActivity extends Activity
             s.at = android.os.SystemClock.elapsedRealtime();
             line = o.optInt("line");
             delay = o.optLong("delay");
+            notif = o.optBoolean("on", true);
+            notifLine = line;
+            notifDelay = delay;
         } catch (Exception e) {
             return;
         }
@@ -511,21 +588,24 @@ public class MainActivity extends Activity
     }
 
     void mediaSeek(long ms) {
-        runOnUiThread(new UiOp(this, UiOp.JS, 0, "window.mediaCmd&&mediaCmd('seek'," + Math.max(0, ms) + ")"));
+        if (web == null) PlayerWatch.cmd("seek", ms);
+        else runOnUiThread(new UiOp(this, UiOp.JS, 0, "window.mediaCmd&&mediaCmd('seek'," + Math.max(0, ms) + ")"));
     }
 
     private boolean askedNotif;
 
     // Notification / lock-screen / headset buttons -> the page. Only the known commands pass.
     void mediaCmd(String cmd) {
-        if (cmd != null && cmd.matches("toggle|play|pause|next|prev"))
-            runOnUiThread(new UiOp(this, UiOp.JS, 0, "window.mediaCmd&&mediaCmd('" + cmd + "')"));
+        if (cmd == null || !cmd.matches("toggle|play|pause|next|prev")) return;
+        // (the page is gone: the player on this phone does it)
+        if (web == null) PlayerWatch.cmd(cmd, 0);
+        else runOnUiThread(new UiOp(this, UiOp.JS, 0, "window.mediaCmd&&mediaCmd('" + cmd + "')"));
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
-        if (volKeys && (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+        if (volKeys && web != null && (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             if (e.getAction() == KeyEvent.ACTION_DOWN)
                 web.evaluateJavascript(
                         "window.volKey&&volKey(" + (k == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1) + ")",
@@ -700,7 +780,7 @@ public class MainActivity extends Activity
                         rc[1] / d,
                         rc[2] / d,
                         rc[3] / d);
-        web.evaluateJavascript("window.setInsets&&setInsets(" + insetsJson + ")", null);
+        if (web != null) web.evaluateJavascript("window.setInsets&&setInsets(" + insetsJson + ")", null);
         return in;
     }
 
@@ -761,6 +841,9 @@ public class MainActivity extends Activity
     @Override
     protected void onStart() {
         super.onStart();
+        shown = true;
+        if (web == null) makeWeb();
+        PlayerWatch.look(); // where the song is now, not four seconds ago
         try {
             if (wifiLock != null) wifiLock.acquire();
         } catch (Exception ignored) {
@@ -772,6 +855,10 @@ public class MainActivity extends Activity
     @Override
     protected void onStop() {
         super.onStop();
+        shown = false;
+        hiddenAt = android.os.SystemClock.elapsedRealtime();
+        root.removeCallbacks(spareOp);
+        root.postDelayed(spareOp, LOOK_MS);
         try {
             if (wifiLock != null) wifiLock.release();
         } catch (Exception ignored) {
@@ -810,6 +897,7 @@ public class MainActivity extends Activity
             MediaNotif.set(this, new CarSong(), 0, 0); // its buttons would do nothing from now on
             NowPlaying.stopped(this);
         }
+        shown = false;
         // The page would go on running without a screen, next to the new one's: both renewing the same Spotify sign-in.
         try {
             root.removeView(web);

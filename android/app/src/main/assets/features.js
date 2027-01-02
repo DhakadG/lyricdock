@@ -748,7 +748,7 @@
     }
     badge();
   }
-  setInterval(everySecond, 1000);
+  setInterval(() => document.hidden || everySecond(), 1000);
   function applyBg() {
     try {
       art(P.art).then(im => background(P.art, im));
@@ -2108,7 +2108,7 @@
     });
     ov.replaceChildren(...out);
   }
-  setInterval(() => S.showBlocks && blocks(), 700);
+  setInterval(() => S.showBlocks && !document.hidden && blocks(), 700);
   addEventListener('resize', blocks);
 
   // ---- settings -> page (runs after app.js apply)
@@ -2298,7 +2298,16 @@
     setTimeout(() => box.classList.add('on'), 3000); // a slow player: the thumbnail comes in anyway
     vidAt = Date.now();
   }
-  setInterval(() => {
+  // Nobody looks (another app in front, the screen off): no video plays, and none is fetched.
+  let asleep = false;
+  function videoTick() {
+    if (document.hidden) {
+      if (!asleep) ytCmd('pauseVideo');
+      asleep = true;
+      return;
+    }
+    if (asleep) vidAt = 0; // back: to where the song is now
+    asleep = false;
     video();
     warmVideo();
     if (!document.getElementById('yt')) return;
@@ -2314,7 +2323,14 @@
         ytCmd('seekTo', [now() / 1000, true]);
       }
     } else ytCmd('pauseVideo');
-  }, 2000);
+  }
+  setInterval(videoTick, 2000);
+  document.addEventListener('visibilitychange', () => {
+    videoTick();
+    canvasTick();
+    motionLoop();
+    if (!document.hidden) everySecond();
+  });
 
   // ---- Videos iOS won't start. In Low Power Mode (and on some data-saver setups) Safari refuses play() without a tap
   // and paints the video as a black box with a struck-out play glyph - over the still cover, which is what showed up
@@ -2322,7 +2338,7 @@
   // the next touch anywhere starts it: a play() inside a tap is always allowed.
   const refused = new Set();
   function playOr(v) {
-    if (!v) return;
+    if (!v || document.hidden) return;
     v.play().then(
       () => refused.delete(v),
       e => {
@@ -2389,10 +2405,11 @@
     }
     if (v?.dataset.src === want) {
       if (P.playing && v.paused) playOr(v);
-      else if (!P.playing && !v.paused) v.pause();
+      else if ((!P.playing || document.hidden) && !v.paused) v.pause();
       return;
     }
     v?.remove();
+    if (document.hidden) return;
     v = Object.assign(document.createElement('video'), {
       id: 'cv',
       muted: true,
@@ -2414,6 +2431,7 @@
     if (!$('cvb')) $('bg').after(Object.assign(document.createElement('canvas'), { id: 'cvb', width: 64, height: 32 }));
     if (blurT) return;
     blurT = setInterval(() => {
+      if (document.hidden) return;
       const c = $('cvb'),
         v = $('mv');
       if (!c) {
@@ -2818,10 +2836,11 @@
     }
     if (v?.dataset.src === want) {
       if (P.playing && v.paused) playOr(v);
-      else if (!P.playing && !v.paused) v.pause();
+      else if ((!P.playing || document.hidden) && !v.paused) v.pause();
       return;
     }
     retire(v);
+    if (document.hidden) return;
     v = Object.assign(document.createElement('video'), {
       id: 'mv',
       muted: true,
@@ -2852,7 +2871,8 @@
     motionTick();
     canvasTick();
   }; // the old song's video leaves with its cover
-  setInterval(() => {
+  function motionLoop() {
+    if (document.hidden) return motionTick();
     const cover = S.motionArt || S.bg === 'motionblur';
     if (cover) motionFor(P.cur, 'cover');
     if (S.bg === 'motion') motionFor(P.cur, 'bg');
@@ -2864,7 +2884,8 @@
       }
     prime();
     motionTick();
-  }, 1000);
+  }
+  setInterval(motionLoop, 1000);
   let wasTall = coverTall();
   const reshape = () => {
     const t = coverTall();
@@ -2880,7 +2901,7 @@
   // (the new song's video is looked up now, not on the next tick: a second sooner)
   window.afterSwap = m => {
     P.curAt = performance.now();
-    if (S.motionArt || S.bg === 'motionblur') motionFor(P.cur, 'cover');
+    if (!document.hidden && (S.motionArt || S.bg === 'motionblur')) motionFor(P.cur, 'cover');
     swapAt(m);
   };
 
@@ -3434,7 +3455,20 @@
     lyrFor = '',
     lyrKey = '',
     romanSent = '';
+  // Hidden, this page is closed after a while to free the phone's memory (MainActivity.spare): lyrics in the notification
+  // and the car go on without it. Not while it does what only it can.
+  let busySent = null;
+  function tellBusy() {
+    const notPhone = P.source !== 'phone' && window.phoneSong?.()?.id !== P.id;
+    const busy = !!(
+      Rtc.open?.() ||
+      Listen.listening() ||
+      (P.playing && (S.lockShow || widgets || (S.mediaNotif && notPhone)))
+    );
+    if (busy !== busySent) call('pageBusy', (busySent = busy));
+  }
   function nativePlayer() {
+    tellBusy();
     if (S.roman !== romanSent) call('carRoman', (romanSent = S.roman)); // the car reads lyrics without this page too
     if (P.id && P.lyrics && (P.lyrics !== lyrSent || lyrKey !== `${P.id}|${S.roman}|${S.hideExplicit}`)) {
       lyrSent = P.lyrics;
@@ -3456,10 +3490,11 @@
         art: P.art || '',
         playing: !!P.playing,
         dur: Math.round(P.dur || 0),
+        on: !!S.mediaNotif,
         line: !S.lockLyric ? 0 : S.lockLine === 'under' ? 2 : 1,
         delay: Math.round(delay()),
       },
-      key = on ? JSON.stringify(s) : '';
+      key = on ? JSON.stringify(s) : `${s.on}`;
     if (key === mediaSent && (!on || Math.abs(base - mediaBase) < 700)) return;
     mediaSent = key;
     mediaBase = base;
@@ -3507,10 +3542,12 @@
     if (nativeMedia) nativePlayer();
     const lockLine = !nativeMedia && S.mediaNotif && S.lockLyric;
     if (!P.id || (!widgets && !lockLine)) return;
+    // In front of the home screen nobody sees the widgets: a new song and play / pause are enough then.
+    if (!lockLine && !document.hidden && sentKey === `${P.id}|${!!P.playing}`) return;
     const s = nowState(),
       key = `${s.id}|${s.playing}|${s.line?.i ?? -1}|${s.accent}|${S.lockLine}`;
     if (key === sentKey) return;
-    sentKey = key;
+    sentKey = lockLine || document.hidden ? key : `${P.id}|${!!P.playing}`;
     if (widgets) call('nowPlaying', JSON.stringify(s));
     // lock-screen player: the sung line in its big text with the song under it, or under the song's name
     if (lockLine) {

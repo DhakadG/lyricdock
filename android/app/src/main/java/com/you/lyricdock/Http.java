@@ -33,6 +33,19 @@ final class Http {
         return android.graphics.BitmapFactory.decodeByteArray(b, 0, b.length, o);
     }
 
+    // At most max px on a side: a cover goes along with every change of a player's text.
+    static android.graphics.Bitmap small(android.graphics.Bitmap b, int max) {
+        int w = b.getWidth(), h = b.getHeight();
+        if (Math.max(w, h) <= max) return b;
+        float k = (float) max / Math.max(w, h);
+        try {
+            return android.graphics.Bitmap.createScaledBitmap(
+                    b, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)), true);
+        } catch (Exception | OutOfMemoryError gone) { // the player took its picture back
+            return b;
+        }
+    }
+
     // Throws when there is no connection; any answer, a refusal too, comes back with its status.
     static Http send(String method, String url, String bearer, String type, String body) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();

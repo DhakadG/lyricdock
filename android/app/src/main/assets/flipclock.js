@@ -745,7 +745,7 @@ const Flip = (() => {
     return null;
   }
   if (!ro) addEventListener('resize', layout);
-  setInterval(tick, 250);
+  setInterval(() => document.hidden || tick(), 250);
   return {
     show,
     hide,

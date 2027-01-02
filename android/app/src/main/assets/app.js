@@ -68,7 +68,8 @@ const outKey = () =>
         : P.source === 'listen'
           ? 'Listening'
           : 'Spotify on the computer';
-setInterval(() => (P.out = outKey()), 1000); // (a native call: not every frame)
+// (a native call: not every frame, and less often while nobody looks)
+setInterval(() => (document.hidden && Date.now() % 5000 > 1000) || (P.out = outKey()), 1000);
 const delay = () => S.offset + ((P.out && S.outDelay?.[P.out]) || 0);
 const now = () => pos() - delay();
 // To the desktop bridge over whichever link is up: the adb WebSocket (native) and/or the WebRTC channel (rtc.js).
@@ -112,6 +113,64 @@ function art(url) {
   return arts.get(url);
 }
 
+// ---- Settings -> Performance -> Adapt to this device. What costs most on screen is the moving background, and the glass
+// that blurs it once more. A screen that can't keep up gets less of both, step by step, and only while that helps (a phone
+// saving power holds every page at 30 frames a second). Kept for the next start; a better one is tried again after a week.
+const Lite = (() => {
+  const KEY = 'dock:lite',
+    FPS = [1e3, 30, 24, 15],
+    RES = [1, 1, 0.75, 0.6],
+    base = window.LYRICDOCK_WEB ? 0 : 1; // on a phone 30 a second from the start: it moves too slowly to tell
+  let level = base,
+    held = false,
+    slow = 0,
+    before = 0,
+    ds = [];
+  try {
+    const k = JSON.parse(localStorage.getItem(KEY));
+    if (k?.l >= 0 && k.l < FPS.length) level = Math.max(base, Date.now() - k.at > 7 * 864e5 ? k.l - 1 : k.l);
+  } catch (e) {}
+  const now = () => (S.autoLight ? level : 0);
+  const show = () => document.body.classList.toggle('no-glass', !S.glass || now() > 1);
+  function go(l) {
+    level = l;
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ l, at: Date.now() }));
+    } catch (e) {}
+    show();
+    sizeBg();
+  }
+  return {
+    fps: () => FPS[now()],
+    res: () => RES[now()],
+    level: now,
+    show,
+    // One frame on screen took d ms. Judged by the middle one of about five seconds, twice in a row: a song change or a
+    // menu opening is no reason.
+    frame(d) {
+      if (!S.autoLight || held || !(d < 500)) return;
+      ds.push(d);
+      if (ds.length < 150) return;
+      const mid = ds.sort((a, b) => a - b)[75];
+      ds = [];
+      if (before) {
+        // what the last step brought
+        if (mid > before * 0.9) {
+          held = true;
+          go(level - 1);
+        }
+        before = 0;
+        return;
+      }
+      slow = mid > 24 ? slow + 1 : 0;
+      if (slow < 2 || level >= FPS.length - 1) return;
+      slow = 0;
+      before = mid;
+      go(level + 1);
+    },
+  };
+})();
+
 // ---- background
 let kw = null,
   glLost = false;
@@ -132,8 +191,9 @@ $('bgc').addEventListener('webglcontextrestored', () => {
 // Settings -> Performance -> Background resolution (default 0.5).
 function sizeBg() {
   const c = $('bgc'),
-    w = Math.round(innerWidth * S.bgRes),
-    h = Math.round(innerHeight * S.bgRes);
+    res = S.bgRes * Lite.res(),
+    w = Math.round(innerWidth * res),
+    h = Math.round(innerHeight * res);
   if (c.width === w && c.height === h) return; // setting the size empties the canvas: a flash at every slider step
   c.width = w;
   c.height = h;
@@ -156,7 +216,7 @@ function kawarp() {
     const k = kw;
     k.renderLoop = t => {
       if (!k.isPlaying) return;
-      if (S.bgFps === 'max' || t - k.lastFrameTime >= 1000 / +S.bgFps - 2) {
+      if (t - k.lastFrameTime >= 1000 / Math.min(S.bgFps === 'max' ? 1000 : +S.bgFps, Lite.fps()) - 2) {
         const dt = (t - k.lastFrameTime) / 1000;
         k.lastFrameTime = t;
         k._animationSpeed += (k._targetAnimationSpeed - k._animationSpeed) * 0.05;
@@ -876,11 +936,21 @@ function route(src, m) {
   if (m.type === 'pos') decideSource();
 }
 
+// How long a source may say nothing: the web is asked now and then, this phone's player reports every 4 s while the app is
+// hidden (and its changes at once), the others every second or faster.
+const quiet = k => (k === 'web' || k === 'phone' ? 7000 : 2500);
+// The song playing in a player on this phone, by its own clock: {id, pos}, or null.
+window.phoneSong = () => {
+  const s = SRC.phone,
+    gone = performance.now() - s.at;
+  return s.playing && s.track && gone < 7000 ? { id: s.track.id, pos: (s.pos.pos || 0) + gone } : null;
+};
+
 function decideSource() {
   const t = performance.now(),
     // Auto: the first that plays, else the first Spotify source still heard. Listen first: it only runs when asked to.
     ORDER = ['listen', 'bridge', 'web', 'pc', 'phone'],
-    live = k => t - SRC[k].at < (k === 'web' ? 7000 : 2500);
+    live = k => t - SRC[k].at < quiet(k);
   const want =
     S.source !== 'auto'
       ? S.source
@@ -1706,7 +1776,7 @@ function apply(k) {
   r.setProperty('--lop', S.lineOpacity);
   r.setProperty('--blur', S.blurAmount + 'px');
   r.setProperty('--gk', S.glowStrength);
-  b.classList.toggle('no-glass', !S.glass);
+  Lite.show();
   placeCtl();
   if (kw) {
     kw.animationSpeed = S.bgSpeed;
@@ -1801,12 +1871,13 @@ const linkLog = (window.linkLog = []);
   requestAnimationFrame(tick); // first: an error in one frame must not stop the lyrics for good
   if (rest > 3 && ++skipped % 6) return; // a paused song needs no 60 looks a second
   const dt = Math.min(0.1, (t - lastT) / 1000) || 0.016;
+  if (!rest && P.playing) Lite.frame(t - lastT);
   lastT = t;
   // Bridge beats every 500ms; the Web API is polled every 1s (3s while paused). Liveness is anything heard from the
   // source, not P.at: beats are deliberately ignored for a moment after a skip or seek, and a song change can queue a
   // big chunked track message ahead of them - neither is a lost link, so neither may flash "Reconnecting".
   const heard = SRC[P.source].heard;
-  const stale = !(heard && performance.now() - heard < (P.source === 'web' ? 7000 : 2500));
+  const stale = !(heard && performance.now() - heard < quiet(P.source));
   if (stale !== document.body.classList.contains('stale')) {
     document.body.classList.toggle('stale', stale);
     linkLog.push({ at: new Date().toLocaleTimeString(), stale }); // read over CDP when testing failover

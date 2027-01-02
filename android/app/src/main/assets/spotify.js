@@ -294,11 +294,24 @@ const Web = (() => {
   // Poll every second while playing (3s paused, 5-10s idle). Position = progress + half the round trip.
   let pollGen = 0,
     unanswered = 0,
-    dueAt = 0;
+    dueAt = 0,
+    askAt = 0, // until then this phone's own player says where the song is
+    told = null; // the last answer's device, volume, shuffle...
   async function poll() {
     clearTimeout(timer);
     if (!wanted || !loggedIn()) return;
     const my = ++pollGen; // a kick() while this one waits starts a newer poll: only the newest re-arms the timer
+    // The account plays what Spotify on this very phone plays: its player knows the position better than the network, and for
+    // nothing. Spotify is then asked for the rest four times a minute instead of sixty.
+    const here = cur && state.playing && Date.now() < askAt && window.phoneSong?.();
+    if (here && here.id === cur.id) {
+      Object.assign(state, { pos: here.pos, posAt: performance.now() });
+      out({ type: 'pos', ...told, pos: here.pos, playing: true, dur: cur.dur, liked: cur.liked });
+      const ms = document.hidden ? 3000 : 1000;
+      timer = setTimeout(poll, ms);
+      dueAt = Date.now() + ms;
+      return;
+    }
     dueAt = Date.now() + 10000; // in flight
     const r = await api('GET', '/me/player');
     // No answer: a blink of the network is over in a second or two, a longer one is asked about less and less often.
@@ -327,16 +340,19 @@ const Web = (() => {
         playing: s.is_playing,
         dur: it.duration_ms,
         liked: cur.liked,
-        volume: state.volume,
-        device: state.device,
-        dtype: state.dtype,
-        shuffle: state.shuffle,
-        repeat: state.repeat,
+        ...(told = {
+          volume: state.volume,
+          device: state.device,
+          dtype: state.dtype,
+          shuffle: state.shuffle,
+          repeat: state.repeat,
+        }),
       });
+      askAt = Date.now() + (document.hidden ? 60000 : 15000);
       delay = s.is_playing ? 1000 : 3000;
-      // Nobody looks (another app in front, the screen off): three seconds apart, but on time for the next song. The clock
+      // Nobody looks (another app in front, the screen off): four seconds apart, but on time for the next song. The clock
       // and the lyrics on the lock screen run on their own in between.
-      if (document.hidden && s.is_playing) delay = Math.max(1000, Math.min(3000, it.duration_ms - s.progress_ms + 400));
+      if (document.hidden && s.is_playing) delay = Math.max(1000, Math.min(4000, it.duration_ms - s.progress_ms + 400));
     } else if (r) {
       state = { playing: false };
       delay = 5000;
@@ -348,6 +364,7 @@ const Web = (() => {
   }
   const kick = (ms = 0) => {
     clearTimeout(timer);
+    askAt = 0;
     timer = setTimeout(poll, ms);
     dueAt = Date.now() + ms;
   };

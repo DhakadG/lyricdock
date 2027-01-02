@@ -40,6 +40,7 @@ final class NowPlaying implements Runnable {
             glow; // glow: the blurred, saturated cover behind the widget (the app's dynamic
                   // background)
     private static boolean busy;
+    private static String kept = "", keptFor = ""; // the last state, and what was last written to storage
     private static long artRetryAt; // the cover couldn't be had: try again from then on, 0 = it is there
     private final Context ctx;
 
@@ -56,12 +57,30 @@ final class NowPlaying implements Runnable {
         new Thread(new NowPlaying(ctx.getApplicationContext()), "widgets").start();
     }
 
+    private static String last(Context ctx) {
+        synchronized (NowPlaying.class) {
+            if (!kept.isEmpty()) return kept;
+        }
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}");
+    }
+
+    // Written to storage with a new song, play and pause: not with every line that is sung.
+    private void keep(String json, JSONObject s) {
+        String k = s.optString("id") + '\n' + s.optBoolean("playing") + '\n' + s.optString("art");
+        synchronized (NowPlaying.class) {
+            kept = json;
+            if (k.equals(keptFor)) return;
+            keptFor = k;
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply();
+    }
+
     // Placed, resized, launcher restarted, phone rebooted: draw the last known state in full.
     static void redraw(Context ctx) {
         synchronized (NowPlaying.class) {
             drawnId = "";
         }
-        push(ctx, ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}"));
+        push(ctx, last(ctx));
         MainActivity a =
                 MainActivity
                         .current; // running: send the live state now instead of within the minute
@@ -72,7 +91,7 @@ final class NowPlaying implements Runnable {
     // The dock was closed: nobody tells the widgets when the music stops any more, so they stop claiming it plays.
     static void stopped(Context ctx) {
         try {
-            JSONObject o = new JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}"));
+            JSONObject o = new JSONObject(last(ctx));
             if (!o.optBoolean("playing")) return;
             long now = System.currentTimeMillis();
             o.put("posMs", o.optLong("posMs") + Math.max(0, now - o.optLong("atMs", now)));
@@ -85,7 +104,7 @@ final class NowPlaying implements Runnable {
     static boolean onPhone(Context ctx, CarSong s) {
         if (s == null) return false;
         try {
-            JSONObject o = new JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "{}"));
+            JSONObject o = new JSONObject(last(ctx));
             return "phone".equals(o.optString("src")) || s.id.equals(o.optString("id"));
         } catch (Exception e) {
             return false;
@@ -125,13 +144,13 @@ final class NowPlaying implements Runnable {
     }
 
     private void draw(String json) throws Exception {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply();
+        JSONObject s = new JSONObject(json);
+        keep(json, s);
         PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
         if (pm != null && !pm.isInteractive()) {
             drawnId = "";
             return;
         } // screen off: saved, one full redraw once it's back
-        JSONObject s = new JSONObject(json);
         AppWidgetManager m = AppWidgetManager.getInstance(ctx);
         String id = s.optString("id");
         long now = android.os.SystemClock.elapsedRealtime();

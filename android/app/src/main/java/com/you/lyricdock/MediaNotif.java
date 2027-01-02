@@ -12,6 +12,8 @@ import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
 
+import java.util.List;
+
 
 // Settings -> Screen -> Media notification: the playing song with previous / play-pause / next and a seek bar in the
 // notification shade and on the lock screen, backed by a MediaSession, with the line being sung in its text (CarText).
@@ -33,6 +35,8 @@ class MediaNotif implements Runnable {
     private final long delay;
     private String title, artist;
     private volatile String shown = "";
+    private List<CarLine> raw, read;
+    private static Bitmap artFrom, artSmall;
     private final String art;
     private final boolean playing;
 
@@ -57,6 +61,34 @@ class MediaNotif implements Runnable {
         h.post(latest);
     }
 
+    private static String phoneKey = "";
+    private static long phoneBase;
+
+    // Without the page (MainActivity.dropPage) the song comes straight from the player on this phone. Only what changed is
+    // passed on: some players report every second. (Main thread.)
+    static void phone(MainActivity app, boolean first) {
+        if (app == null || app.web != null) return;
+        CarSong s = app.notif ? PlayerWatch.song() : null;
+        if (s == null) s = new CarSong();
+        long base = s.playing ? android.os.SystemClock.elapsedRealtime() - s.now() : -s.now();
+        String key = s.id + '\n' + s.playing + '\n' + s.dur + '\n' + (s.art != null);
+        if (!first && key.equals(phoneKey) && Math.abs(base - phoneBase) < 1000) return;
+        phoneKey = key;
+        phoneBase = base;
+        set(app, s, app.notifLine, app.notifDelay);
+    }
+
+    // The lyrics: the page's own, or looked up here while there is no page (CarLyrics), in the letters asked for.
+    private List<CarLine> lines() {
+        if (app.web != null) return CarLyrics.known(song.id);
+        List<CarLine> l = CarLyrics.of(song);
+        if (l != raw) {
+            raw = l;
+            read = CarLyrics.in(l, app.getSharedPreferences("car", Context.MODE_PRIVATE).getString("roman", "smart"));
+        }
+        return read;
+    }
+
     // Lyrics for song id arrived (paused, nothing else would look again), or null: the car took or gave back the session.
     static synchronized void again(String id) {
         if (latest == null || (id != null && !id.equals(latest.song.id))) return;
@@ -68,8 +100,10 @@ class MediaNotif implements Runnable {
     @Override
     public void run() {
         long next = 1000;
+        // In the car the phone's own player shows the car's text (show()): nothing to do here with every line.
+        int mode = CarService.token() != null ? CarText.OFF : this.mode;
         try {
-            CarText t = CarText.of(song, mode == CarText.OFF ? null : CarLyrics.known(song.id), mode, delay, 0);
+            CarText t = CarText.of(song, mode == CarText.OFF ? null : lines(), mode, delay, 0);
             next = t.next;
             title = t.top;
             artist = t.under;
@@ -204,6 +238,13 @@ class MediaNotif implements Runnable {
 
     // Covers change once per song: keep the last one.
     private Bitmap cover() {
+        if (song.art != null) {
+            if (song.art != artFrom) {
+                artSmall = Http.small(song.art, 400);
+                artFrom = song.art;
+            }
+            return artSmall;
+        }
         if (art == null || !art.startsWith("https://")) return null;
         synchronized (MediaNotif.class) {
             if (art.equals(lastArtUrl)

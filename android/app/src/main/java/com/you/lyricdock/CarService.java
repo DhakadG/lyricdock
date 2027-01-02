@@ -56,7 +56,8 @@ public class CarService extends MediaBrowserService implements Runnable {
     private String cut = "";
     private List<MediaDescription> queue = new ArrayList<MediaDescription>();
     private String queueFor = "", likedFor = "", artFor = "", metaKey = "", stateKey = "", queueKey = "";
-    private int pollMiss;
+    private int pollMiss, pollIdle; // in a row: no answer / nothing playing
+    private Bitmap artFrom, artSmall; // the cover as the player gave it, and as the car gets it
     private long queueAgain, likedAgain;
     private boolean queueRead, queueKnown; // asked once; answered
     private boolean liked, likedKnown, pollBusy, songDirty = true;
@@ -103,6 +104,8 @@ public class CarService extends MediaBrowserService implements Runnable {
         if (session != null) session.release();
         session = null;
         MediaNotif.again(null);
+        MainActivity a = MainActivity.current;
+        if (a != null) a.priority();
         super.onDestroy();
     }
 
@@ -148,6 +151,8 @@ public class CarService extends MediaBrowserService implements Runnable {
             session.setActive(true);
             poke(true);
             MediaNotif.again(null);
+            MainActivity a = MainActivity.current;
+            if (a != null) a.priority();
             h.post(new CarOp(this, CarOp.TOKEN, null, 0)); // after this returns: the connection waits for it
         }
         Bundle x = new Bundle();
@@ -246,7 +251,11 @@ public class CarService extends MediaBrowserService implements Runnable {
             session.setQueue(null);
             notifyChildrenChanged(QUEUE);
         }
-        long wait = 1000;
+        boolean asks = (phone == null || !phone.playing) && !pollBusy && SpotifyApi.signedIn(this);
+        // Nothing moves by itself while nothing plays: a tap, the player or an answer wakes this up.
+        long wait = s != null && s.playing ? 1000 : 5000;
+        if (error != null && now < errorUntil) wait = 1000;
+        if (asks) wait = Math.min(wait, Math.max(250, pollAt - now));
         if (s != null) {
             List<CarLine> l = CarLyrics.of(s);
             String want = prefs.getString("roman", "smart") + mode() + size();
@@ -279,12 +288,22 @@ public class CarService extends MediaBrowserService implements Runnable {
                 net.post(new CarOp(this, CarOp.ART, s.artUrl, 0));
             }
             CarText t = CarText.of(s, parts, mode(), delay(), size());
-            if (s.playing) wait = t.next;
+            if (s.playing) wait = Math.min(wait, t.next);
             if (gapSince > 0) wait = Math.min(wait, 250);
             metadata(s, t);
         }
         state(s, now);
         h.postDelayed(this, wait);
+    }
+
+    // Every line that is sung sends the cover along again: small once, instead of large each time.
+    private Bitmap small(Bitmap b) {
+        if (b == null || b == artFrom) return b == null ? null : artSmall;
+        boolean little = ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).isLowRamDevice();
+        Bitmap n = Http.small(b, little ? 320 : 480);
+        artFrom = b;
+        artSmall = n;
+        return n;
     }
 
     // Between two songs a player can say "paused", or nothing at all, for a moment. Passed on, Android Auto would take
@@ -339,6 +358,7 @@ public class CarService extends MediaBrowserService implements Runnable {
                         .putString(MediaMetadata.METADATA_KEY_ARTIST, t.under)
                         .putString(MediaMetadata.METADATA_KEY_ALBUM, s.album)
                         .putLong(MediaMetadata.METADATA_KEY_DURATION, s.dur);
+        art = small(art);
         if (art != null) b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art);
         session.setMetadata(b.build());
     }
@@ -455,7 +475,8 @@ public class CarService extends MediaBrowserService implements Runnable {
         } else if (id.equals("set:size")) {
             int z = prefs.getInt("size", 100);
             prefs.edit().putInt("size", z == 100 ? 140 : z == 140 ? 0 : z == 0 ? 80 : 100).apply();
-        } else if (id.equals("set:front")) prefs.edit().putBoolean("front", !prefs.getBoolean("front", true)).apply();
+        } else if (id.equals("set:light")) prefs.edit().putBoolean("light", !prefs.getBoolean("light", true)).apply();
+        else if (id.equals("set:front")) prefs.edit().putBoolean("front", !prefs.getBoolean("front", true)).apply();
         else if (id.equals("set:reset")) prefs.edit().putInt("delay", 0).apply();
         if (id.startsWith("set:") || id.equals("do:line")) notifyChildrenChanged(SETTINGS);
         poke(false);
@@ -489,6 +510,11 @@ public class CarService extends MediaBrowserService implements Runnable {
 
     @Override
     public void onLoadChildren(String parent, Result<List<MediaBrowser.MediaItem>> result) {
+        if (pollIdle > 9) { // somebody looks again
+            pollIdle = 0;
+            pollAt = 0;
+            poke(false);
+        }
         List<MediaBrowser.MediaItem> r = new ArrayList<MediaBrowser.MediaItem>();
         if (ROOT.equals(parent)) {
             r.add(tab(LYRICS, "Lyrics", R.drawable.car_lyrics));
@@ -572,6 +598,8 @@ public class CarService extends MediaBrowserService implements Runnable {
                         g));
         boolean front = prefs.getBoolean("front", true);
         r.add(play("set:front", "Stay on screen when the song changes", front ? "On" : "Off", null, g));
+        boolean light = prefs.getBoolean("light", true);
+        r.add(play("set:light", "Save memory while driving", light ? "On" : "Off: more lyrics sources, a heavier app", null, g));
         r.add(play("set:earlier", "Lyrics earlier", is, null, t));
         r.add(play("set:later", "Lyrics later", is, null, t));
         r.add(play("set:reset", "Reset timing", null, null, t));
@@ -585,12 +613,17 @@ public class CarService extends MediaBrowserService implements Runnable {
         // One missed answer (a tunnel) keeps the song going; several in a row mean nothing plays.
         pollMiss = s == null ? pollMiss + 1 : 0;
         if (s != null || was == null || !was.playing || pollMiss > 5) web = s;
-        pollAt = SystemClock.elapsedRealtime() + (s != null && s.playing ? 3000 : 6000);
+        // Playing: every 4 s, and on time for the next song. Nothing playing: less and less often, up to half a minute.
+        pollIdle = s != null && s.playing ? 0 : pollIdle + 1;
+        long in = pollIdle == 0 ? 4000 : pollIdle < 10 ? 6000 : pollIdle < 30 ? 12000 : 30000;
+        if (pollIdle == 0 && s.dur > 0) in = Math.max(1000, Math.min(in, s.dur - s.now() + 400));
+        pollAt = SystemClock.elapsedRealtime() + in;
         pollBusy = false;
         poke(false);
     }
 
     private void pollSoon() {
+        pollIdle = 0;
         pollAt = SystemClock.elapsedRealtime() + 400;
         h.postDelayed(this, 450);
     }

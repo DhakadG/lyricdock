@@ -56,6 +56,26 @@ public class PlayerWatch extends NotificationListenerService
     private String sentKey;
     private boolean sentArt, sentDur;
     private int artN;
+    private MediaMetadata md; // what mdOf plays; see meta()
+    private MediaController mdOf;
+    private long mdAt;
+
+    // Asking a player what it plays copies its cover over, a megabyte or two each time. It is asked again only after it said
+    // that something changed (and now and then, for a player that forgets to).
+    private synchronized MediaMetadata meta(MediaController c) {
+        long now = SystemClock.elapsedRealtime();
+        if (md == null || mdOf != c || now - mdAt > 20000) {
+            md = c.getMetadata();
+            mdOf = c;
+            mdAt = now;
+        }
+        return md;
+    }
+
+    synchronized void stale() {
+        md = null;
+        mdOf = null;
+    }
 
     // Whether the user has switched notification access on for LyricDock.
     static boolean allowed(Context c) {
@@ -88,7 +108,9 @@ public class PlayerWatch extends NotificationListenerService
         for (MediaController c : list) c.unregisterCallback(cb);
         list = new ArrayList<MediaController>();
         cur = null;
+        stale();
         CarService.poke(true);
+        MediaNotif.phone(MainActivity.current, false);
     }
 
     @Override
@@ -115,6 +137,7 @@ public class PlayerWatch extends NotificationListenerService
         cur = pick;
         CarService.poke(true);
         emit();
+        MediaNotif.phone(MainActivity.current, false);
     }
 
     private static boolean playing(MediaController c) {
@@ -126,7 +149,9 @@ public class PlayerWatch extends NotificationListenerService
     @Override
     public void run() {
         emit();
-        h.postDelayed(this, MainActivity.current == null ? 15000 : 1000); // (nobody listens: resend() wakes it)
+        MainActivity a = MainActivity.current;
+        // (nobody listens: resend() wakes it; nobody looks: the page's own clock runs on, and changes come at once)
+        if (a != null && a.web != null) h.postDelayed(this, a.shown ? 1000 : 4000);
     }
 
     // The page (re)loaded: send the song again.
@@ -134,6 +159,13 @@ public class PlayerWatch extends NotificationListenerService
         PlayerWatch w = on;
         if (w == null) return;
         w.sentKey = null;
+        w.h.removeCallbacks(w);
+        w.h.post(w);
+    }
+
+    static void look() {
+        PlayerWatch w = on;
+        if (w == null) return;
         w.h.removeCallbacks(w);
         w.h.post(w);
     }
@@ -237,7 +269,8 @@ public class PlayerWatch extends NotificationListenerService
     }
 
     private static CarSong song(MediaController c) {
-        MediaMetadata md = c == null ? null : c.getMetadata();
+        PlayerWatch w = on;
+        MediaMetadata md = c == null ? null : w == null ? c.getMetadata() : w.meta(c);
         PlaybackState st = c == null ? null : c.getPlaybackState();
         if (md == null || st == null) return null;
         CarSong s = new CarSong();
@@ -263,9 +296,9 @@ public class PlayerWatch extends NotificationListenerService
     private void emit() {
         MainActivity a = MainActivity.current;
         MediaController c = cur;
-        if (a == null || c == null) return;
-        MediaMetadata md = c.getMetadata();
+        if (a == null || a.web == null || c == null) return;
         PlaybackState st = c.getPlaybackState();
+        MediaMetadata md = meta(c);
         if (md == null) return;
         String
                 title =
@@ -375,11 +408,13 @@ class PlayerCb extends MediaController.Callback {
 
     @Override
     public void onMetadataChanged(MediaMetadata m) {
+        w.stale();
         w.changed();
     }
 
     @Override
     public void onSessionDestroyed() {
+        w.stale();
         w.changed();
     }
 }
