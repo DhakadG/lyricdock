@@ -603,9 +603,11 @@ function offerLyrics(id, lyr) {
 
 // Fill the gap while the source has nothing as good as the top of Settings -> Lyrics sources: the Spicy API by Spotify ID,
 // and NetEase / QQ Music / Kugou by name, side by side. Each answer is offered as it lands; better ones replace worse.
+// Lyrics from the computer's Spicy Lyrics are what its API would answer too: it isn't asked for those again.
+const fromSpicy = id => (pool.get(id) ?? []).some(h => h.source === 'Spicy Lyrics' || h.source === 'Apple Music');
 function topUp(id) {
   if (Lyrics.rank(P.lyrics) >= Lyrics.top()) return;
-  if (Api.enabled()) Api.get(id).then(l => offerLyrics(id, l));
+  if (Api.enabled() && !fromSpicy(id)) Api.get(id).then(l => offerLyrics(id, l));
   if (P.cur?.id === id) Api.find(P.cur).then(l => offerLyrics(id, l));
 }
 
@@ -615,6 +617,8 @@ window.noLyricsWhy = () => {
   const off = [...new Set((pool.get(P.id) ?? []).map(h => h.source).filter(Boolean))];
   if (off.length)
     return { why: `${off.join(' and ')} ${off.length > 1 ? 'have' : 'has'} them, but is switched off.`, sources: true };
+  if (Api.enabled() && Api.resting())
+    return { why: `Spicy Lyrics is limiting requests. It is asked again in ${Math.ceil(Api.resting() / 60000)} min.` };
   return { why: 'None of your lyrics sources has them yet.' };
 };
 // Asks every source again, whatever plays the song. quiet: not asked for by a tap.
@@ -745,7 +749,7 @@ function onPreload(m) {
   if (!m.for || !now || m.for === now) window.afterPreload?.(m);
   // Warm the API cache for the next song too, and keep whichever is better for when it starts.
   if (Lyrics.rank(m.lyrics) < Lyrics.top())
-    for (const ask of [Api.get(m.id), Api.find(m)])
+    for (const ask of [fromSpicy(m.id) ? Promise.resolve(null) : Api.get(m.id), Api.find(m)])
       ask.then(l => {
         m.lyrics = collect(m.id, l) ?? m.lyrics;
       });

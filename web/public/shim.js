@@ -135,7 +135,7 @@ window.LYRICDOCK_MINI = new URLSearchParams(location.search).get('mini') || '';
             headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
           })
         : await fetch(`/lyrics/${id}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
-      toPage({ type: 'api', id, status: r.status, text: await r.text() });
+      toPage({ type: 'api', id, status: r.status, text: await r.text(), retry: +r.headers.get('retry-after') || 0 });
     } catch (e) {
       toPage({ type: 'api', id, status: 0, text: '' });
     }

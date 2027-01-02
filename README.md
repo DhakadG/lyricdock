@@ -108,7 +108,7 @@ Common recipes:
 | **Spotify Premium**                          | play / pause / skip / seek / volume **in standalone mode**, and for owning a Spotify developer app | paid            | —                                                                                                                      |
 | [Spicetify](https://spicetify.app)           | desktop mode                                                                                       | free            | [spicetify.app/docs/getting-started](https://spicetify.app/docs/getting-started)                                       |
 | **Spotify Client ID**                        | standalone mode, and automatic pairing by account                                                  | free            | [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) — [how](#spotify-client-id-standalone-mode) |
-| **Spicy Lyrics publishable key** (`sl_pk_…`) | optional: your own limit at Spicy Lyrics instead of the shared one                                 | free            | [developers.spicylyrics.org](https://developers.spicylyrics.org) — [how](#spicy-lyrics-api-key-optional)               |
+| **Spicy Lyrics publishable key** (`sl_pk_…`) | optional, not needed when signed in to LyricDock; new keys by invitation                           | free            | [developers.spicylyrics.org](https://developers.spicylyrics.org) — [how](#spicy-lyrics-api-key-optional)               |
 | Spicy Lyrics extension                       | best lyrics in desktop mode (optional)                                                             | free            | Spicetify Marketplace → "Spicy Lyrics"                                                                                 |
 
 **Not needed, never use:** a Spotify _client secret_ (LyricDock uses PKCE, no secret exists in it), a Spicy Lyrics
@@ -138,16 +138,12 @@ Your own Spotify "app" lets the phone read your playback from Spotify's Web API.
 
 ### Spicy Lyrics API key (optional)
 
-Signed-in screens already get Spicy Lyrics through LyricDock's server. With a key of your own the phone asks Spicy Lyrics
-directly, with its own limit:
-
-1. Go to **[developers.spicylyrics.org](https://developers.spicylyrics.org)** and sign in.
-2. Create an application (name/URL: anything, e.g. `LyricDock` and this repo's URL).
-3. Open it → **Client access (no backend)** → create a **publishable key** (starts with `sl_pk_`).
-4. Under the key's allowed origins, enable **No origin header** (the phone app calls the API natively, without a
-   browser origin).
-5. On the phone: **Settings → Lyrics sources → Spicy Lyrics API key** → paste.
-   **Never** paste a secret key (`sl_sk_…`) — those are for servers only.
+Leave it empty: signed-in screens already get Spicy Lyrics through LyricDock's server. Spicy Lyrics now
+[gives keys to invited developers only](https://developers.spicylyrics.org/docs) and has announced that publishable keys
+will stop working outside [its website SDK](https://developers.spicylyrics.org/docs/moving-to-the-sdk), which a phone
+app can't use. A publishable key (`sl_pk_…`) you already have, with **No origin header** enabled, is used instead while
+it works: **Settings → Lyrics sources → Spicy Lyrics API key**. It does not raise the limit, which then counts per
+internet address. **Never** paste a secret key (`sl_sk_…`); those are for servers only.
 
 Lyrics are cached on the phone for 7 days. The provider (and, for community syncs, the uploader and maker) is always
 shown under the lyrics, as the API terms require.
@@ -398,10 +394,10 @@ config (the `def` values in [`settings.js`](android/app/src/main/assets/settings
 
 **Lyrics sources**
 
-| Setting              | Default | What it does                                                                                                                                                                                                                                                                                                                                            |
-| -------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Lyrics sources       | —       | Drag to reorder: higher sources win. Switch one off to never use it.                                                                                                                                                                                                                                                                                    |
-| Spicy Lyrics API key | (empty) | Get one at developers.spicylyrics.org → your application → Client access (no backend) → publishable key (sl_pk_…), with "No origin header" allowed. Never paste a secret key (sl_sk_…). Optional: LyricDock signed in gets word-synced lyrics through LyricDock's own server, on the phone and the web app. A key of your own is used instead when set. |
+| Setting              | Default | What it does                                                                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Lyrics sources       | —       | Drag to reorder: higher sources win. Switch one off to never use it.                                                                                                                                                                                                                                                                                                                                         |
+| Spicy Lyrics API key | (empty) | Not needed when signed in to LyricDock: word-synced lyrics come through LyricDock's own server. Spicy Lyrics now gives keys to invited developers only and is closing this direct way for apps, so leave it empty unless you already have a publishable key (sl_pk_…) with "No origin header" allowed; that is used instead while it works. It does not raise the limit. Never paste a secret key (sl_sk_…). |
 
 **Layout**
 
@@ -661,7 +657,7 @@ config (the `def` values in [`settings.js`](android/app/src/main/assets/settings
 | **Standalone: sign-in fails / 403**                                   | Redirect URI must be exactly `http://127.0.0.1:8976/callback`; Web API ticked; the account must be the app owner or listed under User Management (Development mode).                                    |
 | Standalone: controls don't work                                       | Playback control through the Web API needs **Premium**.                                                                                                                                                 |
 | Lyrics missing or only line-synced                                    | Desktop: install Spicy Lyrics in Spotify. Any screen: check Settings → Lyrics sources and that you are signed in to LyricDock. Some songs simply have no synced lyrics.                                 |
-| Notice **"Spicy Lyrics API is rate-limiting"**                        | Temporary; LyricDock uses other sources meanwhile.                                                                                                                                                      |
+| Notice **"Spicy Lyrics API is rate-limiting"**                        | Temporary: LyricDock stops asking until the time Spicy gives and uses other sources meanwhile. A key of your own does not raise the limit: for those it counts per internet address.                    |
 | Lyrics early/late (e.g. Bluetooth speaker)                            | Settings → Lyrics → **Sync offset** (try +150 to +300 ms).                                                                                                                                              |
 | Queue / friends / recently played show an error                       | Update Spotify's LyricDock (Check for updates). Friends activity needs desktop mode; the Web API has no friends feed.                                                                                   |
 | Several phones: one keeps disconnecting                               | Each phone needs its own pairing; check Spotify → LyricDock → Devices and the Connection log.                                                                                                           |

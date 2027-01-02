@@ -209,6 +209,7 @@ const Lyrics = (() => {
     ['aml', 'Apple Music'],
     ['spt', 'Spotify'],
     ['ldb', 'Local DB'],
+    ['uns', 'Unison'],
   ];
   const provider = src =>
     typeof src === 'string'

@@ -7,7 +7,8 @@ import { pathToFileURL } from 'node:url';
 
 const dir = mkdtempSync(join(tmpdir(), 'lyricdock-'));
 process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
-for (const d of ['auth', 'cloud']) cpSync(new URL(`../${d}`, import.meta.url), join(dir, d), { recursive: true });
+for (const d of ['auth', 'cloud', 'web/src'])
+  cpSync(new URL(`../${d}`, import.meta.url), join(dir, d), { recursive: true });
 writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
 
 const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
